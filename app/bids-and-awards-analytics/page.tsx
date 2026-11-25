@@ -1,41 +1,33 @@
-import { ArrowRight, X } from "lucide-react"
+import { BarChart3, Building2, ChevronRight, Database, Landmark, Scale } from "lucide-react"
 import Link from "next/link"
 
-import { ColumnChart, TrendChart } from "@/components/analytics/charts"
+import { ColumnChart } from "@/components/analytics/charts"
 import { SERIES } from "@/components/analytics/palette"
-import { FilterBar } from "@/components/analytics/filter-bar"
-import {
-  BarList,
-  change,
-  KpiGrid,
-  KpiTile,
-  pct,
-  pesoCompact,
-  RankedList,
-  SampleDataNote,
-  SectionCard,
-} from "@/components/analytics/ui"
-import { formatCount } from "@/components/ocds/format"
+import { change, KpiGrid, KpiTile, pct, pesoCompact, SectionCard } from "@/components/analytics/ui"
+import { formatAwardDate, formatCount } from "@/components/ocds/format"
 import { Card } from "@/components/ui/card"
+import { asOfDate } from "@/lib/analytics-mock"
 import {
   type BidsFilter,
+  CLASSIFICATIONS,
   getAgencies,
-  getBidActivity,
-  getBreakdown,
   getModeBoard,
   getOcdsIndicators,
-  getRankings,
-  getSupplierProfile,
   getTenderOverview,
+  getTopEntities,
   parseBidsFilter,
+  PROVINCES,
 } from "@/lib/bids-awards-data"
 import { getFiscalYears, resolveFiscalYear } from "@/lib/ocds-fiscal-years"
 import { getProcurementModes } from "@/lib/ocds-procurement-modes"
 import { getRegions } from "@/lib/ocds-regions"
 import { getSupplierOptions } from "@/lib/ocds-suppliers"
 import { cn } from "@/lib/utils"
+import { BidsFilters } from "./_components/bids-filters"
 
 type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
+
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 export default async function BidsAndAwardsAnalytics({ searchParams }: { searchParams: SearchParams }) {
   const [params, fiscalYears, modes, regions] = await Promise.all([
@@ -48,459 +40,373 @@ export default async function BidsAndAwardsAnalytics({ searchParams }: { searchP
   const [agencies, suppliers] = await Promise.all([getAgencies(regions), getSupplierOptions(fiscalYear)])
   const filter = parseBidsFilter(params, { fiscalYear, regions, agencies, suppliers, modes })
 
-  const [overview, board, breakdown, bids, rankings, profile, ocds] = await Promise.all([
+  const [overview, board, entities, ocds] = await Promise.all([
     getTenderOverview(filter),
     getModeBoard(filter),
-    getBreakdown(filter, regions, agencies),
-    getBidActivity(filter),
-    getRankings(filter, agencies, suppliers),
-    getSupplierProfile(filter),
+    getTopEntities(filter, agencies),
     getOcdsIndicators(filter),
   ])
 
   /** Link to this page with some filters changed (null removes one). */
-  const href = (changes: Partial<Record<keyof BidsFilter, string | null>>) => {
-    const next: Record<string, string | number | null> = { ...filter, ...changes }
+  const href = (changes: Partial<Record<keyof BidsFilter, string | number | null>>) => {
+    const next = { ...filter, ...changes }
     const qs = new URLSearchParams()
-    if (next.fiscalYear) qs.set("fy", String(next.fiscalYear))
-    for (const k of ["region", "agency", "supplier", "mode"] as const) if (next[k]) qs.set(k, String(next[k]))
+    qs.set("fy", String(next.fiscalYear))
+    if (next.fromMonth !== 1) qs.set("fromMonth", String(next.fromMonth))
+    if (next.toMonth !== 12) qs.set("toMonth", String(next.toMonth))
+    for (const k of ["region", "province", "agency", "supplier", "mode", "classification"] as const) {
+      if (next[k]) qs.set(k, String(next[k]))
+    }
     return `?${qs}`
   }
 
-  const agency = agencies.find((a) => a.id === filter.agency)
-  const modeName = modes.find((m) => m.code === filter.mode)?.name
-  const maxBoard = Math.max(1, ...board.map((m) => m.notices))
   const fy = filter.fiscalYear
+  const regionName = regions.find((r) => r.code === filter.region)?.name
+  const dateRange =
+    filter.fromMonth === 1 && filter.toMonth === 12 ? "Jan – Dec" : `${MONTHS[filter.fromMonth - 1]} – ${MONTHS[filter.toMonth - 1]}`
+  const awardedVsAbc = overview.awardedAmount / Math.max(1, overview.awardedAbc)
+  const failures = overview.failureReasons
+  const maxModeAbc = Math.max(1, ...board.map((m) => m.abc))
+
+  const csvRows: (string | number)[][] = [
+    ["Summary", "Bid notices", overview.notices],
+    ["Summary", "Lots published", overview.lotsPublished],
+    ["Summary", "Lots awarded", overview.lotsAwarded],
+    ["Summary", "Total ABC (PHP)", Math.round(overview.totalAbc)],
+    ["Summary", "Total awarded (PHP)", Math.round(overview.awardedAmount)],
+    ["Summary", "Cancelled bids value (PHP)", Math.round(overview.cancelled.value)],
+    ["Summary", "Failed biddings", overview.failed.count],
+    ...overview.monthly
+      .filter((m) => m.lotsPublished !== null)
+      .flatMap((m) => [
+        ["Monthly lots published", m.month, m.lotsPublished ?? 0],
+        ["Monthly lots awarded", m.month, m.lotsAwarded ?? 0],
+      ]),
+    ...board.map((m) => ["ABC by mode (PHP)", m.name, Math.round(m.abc)]),
+    ...entities.map((e) => ["Awarded by procuring entity (PHP)", e.name, Math.round(e.awardedAmount)]),
+  ]
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Header, filters and key figures */}
+      {/* Header and key figures */}
       <Card className="gap-4 p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
             <h1 className="text-xl font-semibold tracking-tight text-[#313D85]">Bids and Awards Analytics</h1>
             <p className="text-sm text-muted-foreground">
-              Bid notices, approved budgets and awarded amounts, procurement modes, bid activity and top agencies
-              and suppliers.
+              Tender overview: what was published, what was awarded, and how it compares with the approved budget.
             </p>
           </div>
-          <FilterBar
-            fiscalYear={fy}
-            fiscalYears={fiscalYears}
-            selects={[
-              { param: "region", label: "Region", allLabel: "All regions", value: filter.agency ? null : filter.region, options: regions },
-              {
-                param: "agency",
-                label: "Procuring entity",
-                allLabel: "All agencies",
-                value: filter.agency,
-                options: agencies
-                  .filter((a) => !filter.region || filter.agency || a.region === filter.region)
-                  .map((a) => ({ code: a.id, name: a.name })),
-                className: "w-60 bg-white",
-              },
-              {
-                param: "supplier",
-                label: "Supplier",
-                allLabel: "All suppliers",
-                value: filter.supplier,
-                options: suppliers.map((s) => ({ code: s.supplierId, name: s.supplierName })),
-                className: "w-56 bg-white",
-              },
-              {
-                param: "mode",
-                label: "Procurement mode",
-                allLabel: "All modes",
-                value: filter.mode,
-                options: modes,
-                className: "w-52 bg-white",
-              },
-            ]}
-          />
-        </div>
-
-        {(agency || profile || modeName) && (
-          <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="text-muted-foreground">Viewing</span>
-            {agency && <Chip label={agency.name} clear={href({ agency: null, region: null })} />}
-            {profile && <Chip label={profile.name} clear={href({ supplier: null })} />}
-            {modeName && <Chip label={modeName} clear={href({ mode: null })} />}
+          <div className="flex flex-wrap gap-2">
+            <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
+              Sample data
+            </span>
+            <span className="rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-emerald-800">
+              External · Public
+            </span>
+            <span className="rounded-md border border-gray-200 bg-gray-50 px-2.5 py-1 text-xs font-medium text-gray-700">
+              FY {fy}
+            </span>
           </div>
-        )}
+        </div>
 
         <KpiGrid columns={5}>
           <KpiTile
             tone="blue"
-            label="Bid Notices"
+            label="Total Bid Notices"
             value={formatCount(overview.notices)}
-            delta={
-              overview.noticesPriorYear
-                ? { value: change(overview.notices, overview.noticesPriorYear), label: "vs last year" }
-                : undefined
-            }
-            caption={overview.noticesPriorYear ? undefined : "Published this year"}
+            caption={`${formatCount(overview.lotsPublished)} lots`}
           />
-          <KpiTile tone="plain" label="Total ABC" value={pesoCompact(overview.totalAbc)} caption="Approved budget of all notices" />
+          <KpiTile tone="plain" label="Total ABC Value" value={pesoCompact(overview.totalAbc)} caption="Approved budget" />
           <KpiTile
             tone="green"
-            label="Total Awarded"
+            label="Total Awarded Value"
             value={pesoCompact(overview.awardedAmount)}
-            caption={`${pct(1 - overview.awardedAmount / overview.awardedAbc)} below the ABC of awarded lots`}
+            caption={`${formatCount(overview.lotsAwarded)} awards`}
           />
           <KpiTile
             tone="amber"
-            label="Cancelled Bids"
+            label="Cancelled Bids Value"
             value={pesoCompact(overview.cancelled.value)}
-            caption={`${formatCount(overview.cancelled.count)} lots cancelled`}
+            caption={`${formatCount(overview.cancelled.count)} notices`}
           />
           <KpiTile
             tone="red"
             label="Failed Biddings"
             value={formatCount(overview.failed.count)}
-            caption={`${pesoCompact(overview.failed.value)} in ABC`}
+            caption={`${pesoCompact(overview.failed.value)} ABC`}
           />
         </KpiGrid>
       </Card>
 
-      {/* Supplier drill-down */}
-      {profile && (
+      {/* Filters */}
+      <BidsFilters
+        fiscalYear={fy}
+        fiscalYears={fiscalYears}
+        fromMonth={filter.fromMonth}
+        toMonth={filter.toMonth}
+        region={filter.region}
+        regions={regions}
+        province={filter.province}
+        provinces={filter.region ? (PROVINCES[filter.region] ?? []) : []}
+        agency={filter.agency}
+        agencies={agencies
+          .filter((a) => (!filter.region || a.region === filter.region) && (!filter.province || a.province === filter.province))
+          .map((a) => ({ code: a.id, name: a.name }))}
+        supplier={filter.supplier}
+        suppliers={suppliers.map((s) => ({ code: s.supplierId, name: s.supplierName }))}
+        mode={filter.mode}
+        modes={modes}
+        classification={filter.classification}
+        classifications={CLASSIFICATIONS}
+        csv={{ filename: `bids-and-awards-fy${fy}.csv`, header: ["Section", "Item", "Value"], rows: csvRows }}
+      />
+
+      {/* 02-A Published vs awarded, awarded vs ABC */}
+      <div className="grid gap-5 lg:grid-cols-5">
         <SectionCard
-          title={profile.name}
-          description={`Supplier profile · FY ${fy}${profile.region ? ` · ${profile.region}` : ""}`}
-          action={
-            <Link href={href({ supplier: null })} scroll={false} className="text-sm text-[#2a78d6] hover:underline">
-              Back to all suppliers
-            </Link>
-          }
+          className="lg:col-span-3"
+          icon={BarChart3}
+          title="Published vs. Awarded by Month"
+          description={`Awards counted per lot; a notice may carry several lots (BR-DA-006) · ${dateRange} ${fy}`}
         >
-          <div className="grid gap-5 lg:grid-cols-3">
-            <div className="grid grid-cols-3 gap-3 lg:col-span-1 lg:grid-cols-1">
-              <MiniStat label="Total awarded" value={pesoCompact(profile.awardedAmount)} />
-              <MiniStat label="Contracts" value={formatCount(profile.contracts)} />
-              <MiniStat label="Procuring entities supplied" value={formatCount(profile.procuringEntityCount)} />
+          <ColumnChart
+            data={overview.monthly}
+            xKey="month"
+            height={280}
+            series={[
+              { key: "lotsPublished", label: "Published", color: "#93c5fd" },
+              { key: "lotsAwarded", label: "Awarded", color: SERIES.blue },
+            ]}
+          />
+        </SectionCard>
+
+        <SectionCard className="lg:col-span-2" icon={Scale} title="Awarded Amount vs. ABC">
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg bg-blue-50 px-3 py-2">
+              <p className="text-xs text-muted-foreground">Awarded vs. ABC</p>
+              <p className="text-lg font-semibold text-blue-700 tabular-nums">{pct(awardedVsAbc)}</p>
+              <p className="text-[11px] text-muted-foreground">BR-DA-017</p>
             </div>
-            <div className="lg:col-span-2">
-              <p className="mb-2 text-sm font-semibold">Procuring entities supplied</p>
-              <RankedList
-                valueFormatter={pesoCompact}
-                items={profile.entities.slice(0, 8).map((e) => ({
-                  label: e.name,
-                  detail: `${formatCount(e.contracts)} contracts`,
-                  value: e.amount,
-                }))}
-              />
+            <div className="rounded-lg bg-emerald-50 px-3 py-2">
+              <p className="text-xs text-muted-foreground">Difference</p>
+              <p className="text-lg font-semibold text-emerald-700 tabular-nums">
+                {pesoCompact(Math.abs(overview.awardedAbc - overview.awardedAmount))}
+              </p>
+              <p className="text-[11px] text-muted-foreground">
+                {overview.awardedAmount <= overview.awardedAbc ? "Below" : "Above"} approved budget
+              </p>
             </div>
           </div>
-        </SectionCard>
-      )}
 
-      {/* 02-A Tender overview */}
-      <div className="grid gap-5 lg:grid-cols-2">
-        <SectionCard
-          title="Published vs. Awarded"
-          description={`Lots per month · ${formatCount(overview.lotsAwarded)} of ${formatCount(overview.lotsPublished)} lots awarded (${pct(overview.lotsAwarded / Math.max(1, overview.lotsPublished))})`}
-        >
-          <ColumnChart
-            data={overview.monthly}
-            xKey="month"
-            height={260}
-            series={[
-              { key: "lotsPublished", label: "Published", color: SERIES.blue },
-              { key: "lotsAwarded", label: "Awarded", color: SERIES.aqua },
-            ]}
-          />
-        </SectionCard>
+          <div className="mt-4 space-y-3">
+            <AmountBar label="ABC of awarded lots" value={overview.awardedAbc} max={overview.awardedAbc} color="bg-[#93c5fd]" />
+            <AmountBar label="Awarded" value={overview.awardedAmount} max={overview.awardedAbc} color="bg-[#0088FE]" />
+          </div>
 
-        <SectionCard title="Awarded Amount vs. ABC" description="Monthly, for awarded lots">
-          <ColumnChart
-            data={overview.monthly}
-            xKey="month"
-            format="peso"
-            height={260}
-            series={[
-              { key: "abc", label: "ABC", color: SERIES.blue },
-              { key: "awardedAmount", label: "Awarded", color: SERIES.aqua },
-            ]}
-          />
+          <p className="mt-5 mb-2 text-sm font-semibold">Unsuccessful outcomes</p>
+          <ul className="space-y-1.5 text-sm">
+            {[
+              { label: "No bidder", value: failures.noBidder, color: "bg-orange-500" },
+              { label: "Ineligible", value: failures.ineligible, color: "bg-amber-400" },
+              { label: "Disqualified", value: failures.disqualified, color: "bg-red-500" },
+            ].map((o) => (
+              <li key={o.label} className="flex items-center gap-2">
+                <span className={cn("size-2.5 rounded-full", o.color)} aria-hidden />
+                <span className="flex-1">{o.label}</span>
+                <span className="font-semibold tabular-nums">{formatCount(o.value)}</span>
+              </li>
+            ))}
+          </ul>
         </SectionCard>
       </div>
 
-      {/* 02-B Procurement mode board */}
-      <div className="grid gap-5 lg:grid-cols-5">
-        <SectionCard className="lg:col-span-3" title="By Procurement Mode" description="Click a mode for its breakdown" flush>
-          <div className="overflow-x-auto border-t">
-            <table className="w-full min-w-[560px] text-sm">
-              <thead>
-                <tr className="text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-4 font-medium">Mode</th>
-                  <th className="py-2 font-medium">Notices</th>
-                  <th className="py-2 text-right font-medium">ABC</th>
-                  <th className="py-2 text-right font-medium">Lots awarded</th>
-                  <th className="py-2 pr-4 text-right font-medium">Awarded</th>
-                </tr>
-              </thead>
-              <tbody>
-                {board.map((m) => {
-                  const active = m.code === filter.mode
-                  return (
-                    <tr
-                      key={m.code}
-                      className={cn(
-                        "border-t transition-colors hover:bg-muted/50",
-                        active && "bg-blue-50 font-semibold hover:bg-blue-50",
-                        filter.mode && !active && "opacity-50 hover:opacity-100"
-                      )}
-                    >
-                      <td className="py-2 pl-4">
-                        <Link
-                          href={href({ mode: active ? null : m.code })}
-                          scroll={false}
-                          className="hover:text-[#313D85] hover:underline"
-                        >
-                          {m.name}
-                        </Link>
-                      </td>
-                      <td className="w-[30%] py-2 pr-3">
-                        <div className="flex items-center gap-2">
-                          <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-                            <span
-                              className="block h-full rounded-full bg-[#2a78d6]"
-                              style={{ width: `${(m.notices / maxBoard) * 100}%` }}
-                            />
-                          </span>
-                          <span className="w-12 text-right tabular-nums">{formatCount(m.notices)}</span>
-                        </div>
-                      </td>
-                      <td className="py-2 text-right tabular-nums">{pesoCompact(m.abc)}</td>
-                      <td className="py-2 text-right tabular-nums">{formatCount(m.lotsAwarded)}</td>
-                      <td className="py-2 pr-4 text-right tabular-nums">{pesoCompact(m.awardedAmount)}</td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-              <tfoot>
-                <tr className="border-t bg-muted/40 font-semibold">
-                  <td className="py-2 pl-4">Total</td>
-                  <td className="py-2 pr-3 text-right tabular-nums">
-                    {formatCount(board.reduce((a, m) => a + m.notices, 0))}
-                  </td>
-                  <td className="py-2 text-right tabular-nums">{pesoCompact(board.reduce((a, m) => a + m.abc, 0))}</td>
-                  <td className="py-2 text-right tabular-nums">
-                    {formatCount(board.reduce((a, m) => a + m.lotsAwarded, 0))}
-                  </td>
-                  <td className="py-2 pr-4 text-right tabular-nums">
-                    {pesoCompact(board.reduce((a, m) => a + m.awardedAmount, 0))}
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </div>
-        </SectionCard>
-
+      {/* 02-B ABC by mode + OCDS indicators */}
+      <div className="grid gap-5 lg:grid-cols-2">
         <SectionCard
-          className="lg:col-span-2"
-          title={`${modeName ?? "All Modes"} by ${breakdown.by === "region" ? "Region" : "Agency"}`}
-          description={breakdown.by === "region" ? "Click a region to filter" : "Click an agency for its view"}
+          icon={Landmark}
+          title="ABC by Procurement Mode"
+          description="02-B summary · click a mode for its breakdown"
         >
           <ul className="space-y-0.5">
-            {breakdown.rows.slice(0, 10).map((row) => {
-              const active = row.id === (breakdown.by === "region" ? filter.region : filter.agency)
+            {board.map((m) => {
+              const active = m.code === filter.mode
               return (
-                <li key={row.id}>
+                <li key={m.code}>
                   <Link
-                    href={breakdown.by === "region" ? href({ region: row.id }) : href({ agency: active ? null : row.id })}
+                    href={href({ mode: active ? null : m.code })}
                     scroll={false}
+                    title={active ? "Show all modes" : `Show ${m.name} only`}
                     className={cn(
-                      "grid grid-cols-[1fr_auto_auto] items-center gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60",
-                      active && "bg-blue-50 font-semibold"
+                      "grid grid-cols-[minmax(0,10rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-sm transition-colors hover:bg-muted/60",
+                      active && "bg-blue-50 font-semibold hover:bg-blue-50",
+                      filter.mode && !active && "opacity-50 hover:opacity-100"
                     )}
                   >
-                    <span className="truncate">{row.label}</span>
-                    <span className="text-muted-foreground tabular-nums">{formatCount(row.notices)}</span>
-                    <span className="w-20 text-right tabular-nums">{pesoCompact(row.awardedAmount)}</span>
+                    <span className="truncate">{m.name}</span>
+                    <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+                      <span className="block h-full rounded-full bg-[#0088FE]" style={{ width: `${(m.abc / maxModeAbc) * 100}%` }} />
+                    </span>
+                    <span className="min-w-16 text-right font-medium tabular-nums">{pesoCompact(m.abc)}</span>
                   </Link>
                 </li>
               )
             })}
           </ul>
-          <p className="mt-2 px-2 text-xs text-muted-foreground">Notices · awarded amount</p>
-        </SectionCard>
-      </div>
-
-      {/* 02-C Bid activity */}
-      <div className="grid gap-5 lg:grid-cols-5">
-        <SectionCard className="lg:col-span-3" title="Bid Activity" description="Bids submitted per month">
-          <div className="mb-4 grid grid-cols-3 gap-3">
-            <MiniStat label="Bids submitted" value={formatCount(bids.bidsSubmitted)} />
-            <MiniStat label="Avg. bidders per lot" value={bids.avgBidders.toFixed(1)} />
-            <MiniStat label="Single-bidder lots" value={pct(bids.singleBidderShare)} warn={bids.singleBidderShare > 0.3} />
-          </div>
-          <TrendChart
-            data={bids.monthly}
-            xKey="month"
-            height={240}
-            series={[
-              { key: "current", label: `FY ${fy}`, color: SERIES.blue, variant: "area" },
-              ...(bids.monthly.some((m) => m.prior !== null)
-                ? [{ key: "prior", label: `FY ${fy - 1}`, color: SERIES.muted, dashed: true }]
-                : []),
-            ]}
-          />
         </SectionCard>
 
         <SectionCard
-          className="lg:col-span-2"
-          title="Why Biddings Failed"
-          description={`${formatCount(overview.failed.count)} failed lots`}
+          icon={Database}
+          iconClassName="text-teal-600"
+          title="OCDS Priority Indicators"
+          description="Computed in the OCDS Data Store (Open Data BR A.14.1)"
         >
-          <BarList
-            color={SERIES.orange}
-            label="Failed lots"
-            items={[
-              { label: "No bidder", value: overview.failureReasons.noBidder },
-              { label: "All bidders ineligible", value: overview.failureReasons.ineligible },
-              { label: "All bidders disqualified", value: overview.failureReasons.disqualified },
-              { label: "Other reasons", value: overview.failureReasons.other },
-            ]}
-          />
+          <ul className="divide-y">
+            {[
+              { code: "UC025", title: "Top 10 suppliers' share of contract value", value: ocds.uc025 ? pct(ocds.uc025.top10Share) : "—" },
+              { code: "UC036", title: "Awards by region of awardee", value: ocds.uc036 ? `${ocds.uc036.regions.length} regions` : "—" },
+              { code: "UC040", title: "Total value awarded per supplier (median)", value: ocds.uc040 ? pesoCompact(ocds.uc040.median) : "—" },
+              { code: "UC043", title: "Procuring entities per supplier (mean)", value: ocds.uc043 ? ocds.uc043.mean.toFixed(1) : "—" },
+              { code: "UC053", title: "Tenders with short titles", value: ocds.uc053 ? pct(ocds.uc053.share) : "—" },
+            ].map((i) => (
+              <li key={i.code}>
+                <Link
+                  href={`/ocds/indicators/${i.code.toLowerCase()}?fy=${fy}`}
+                  className="group flex items-center gap-3 py-2.5 text-sm hover:text-[#313D85]"
+                >
+                  <span className="rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
+                    {i.code}
+                  </span>
+                  <span className="flex-1">{i.title}</span>
+                  <span className="font-semibold tabular-nums">{i.value}</span>
+                  <ChevronRight className="size-4 text-muted-foreground transition-transform group-hover:translate-x-0.5" />
+                </Link>
+              </li>
+            ))}
+          </ul>
         </SectionCard>
       </div>
 
-      {/* 02-D / 02-E Rankings */}
-      <div className={cn("grid gap-5", !filter.agency && "lg:grid-cols-2")}>
-        {!filter.agency && (
-          <SectionCard title="Top Procuring Agencies" description="By awarded amount · click for the agency view">
-            <RankedList
-              valueFormatter={pesoCompact}
-              items={rankings.agencies.map((a) => ({
-                label: a.name,
-                detail: `${formatCount(a.contracts)} contracts`,
-                value: a.awarded,
-                href: href({ agency: a.id }),
-              }))}
-            />
-          </SectionCard>
-        )}
-        <SectionCard
-          title={agency ? `Top Suppliers of ${agency.name}` : "Top Awarded Suppliers"}
-          description="By awarded amount · click for the supplier profile"
-        >
-          <RankedList
-            valueFormatter={pesoCompact}
-            items={rankings.suppliers.map((s) => ({
-              label: s.name,
-              detail: `${formatCount(s.contracts)} contracts`,
-              value: s.awarded,
-              href: href({ supplier: s.id }),
-            }))}
-          />
-        </SectionCard>
-      </div>
-
-      {/* OCDS priority indicators */}
-      <SectionCard title="OCDS Priority Indicators" description={`FY ${fy}, all agencies and modes`}>
-        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-5">
-          <Indicator
-            code="UC025"
-            title="Top 10 suppliers' share of contract value"
-            value={ocds.uc025 ? pct(ocds.uc025.top10Share) : "—"}
-            detail={ocds.uc025 ? `${pesoCompact(ocds.uc025.top10Amount)} to 10 suppliers` : undefined}
-            href={`/ocds/indicators/uc025?fy=${fy}`}
-          />
-          <Indicator
-            code="UC036"
-            title="Awards by region of awardee"
-            value={ocds.uc036?.regions[0]?.region ?? "—"}
-            detail={
-              ocds.uc036
-                ? ocds.uc036.regions
-                    .slice(0, 3)
-                    .map((r) => `${r.region} ${pesoCompact(r.amount)}`)
-                    .join(" · ")
-                : undefined
-            }
-            href={`/ocds/indicators/uc036?fy=${fy}`}
-          />
-          <Indicator
-            code="UC040"
-            title="Total value awarded per supplier"
-            value={ocds.uc040 ? formatCount(ocds.uc040.suppliers) : "—"}
-            detail={ocds.uc040 ? `suppliers · top: ${ocds.uc040.topSupplier} (${pesoCompact(ocds.uc040.topAmount)})` : undefined}
-            href={`/ocds/indicators/uc040?fy=${fy}`}
-          />
-          <Indicator
-            code="UC043"
-            title="Procuring entities per supplier"
-            value={ocds.uc043 ? formatCount(ocds.uc043.procuringEntities) : "—"}
-            detail={ocds.uc043 ? `entities supplied by ${ocds.uc043.supplier}` : undefined}
-            href={`/ocds/indicators/uc043?fy=${fy}${filter.supplier ? `&supplier=${filter.supplier}` : ""}`}
-          />
-          <Indicator
-            code="UC053"
-            title="Tenders with short titles"
-            value={ocds.uc053 ? formatCount(ocds.uc053.count) : "—"}
-            detail={
-              ocds.uc053
-                ? `${pct(ocds.uc053.share)} of notices · under ${ocds.uc053.thresholdChars} characters`
-                : undefined
-            }
-            href={`/ocds/indicators/uc053?fy=${fy}`}
-          />
+      {/* Top procuring entities */}
+      <SectionCard
+        icon={Building2}
+        title="Top Procuring Entities"
+        description="Grouped by master-data ID · drill down region → province · click an entity for its view"
+        action={
+          <nav aria-label="Area" className="flex flex-wrap items-center gap-1 text-sm">
+            <Crumb label="Philippines" href={filter.region ? href({ region: null, province: null, agency: null }) : null} />
+            {regionName && (
+              <>
+                <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
+                <Crumb label={regionName} href={filter.province ? href({ province: null, agency: null }) : null} />
+              </>
+            )}
+            {filter.province && (
+              <>
+                <ChevronRight className="size-3.5 text-muted-foreground" aria-hidden />
+                <Crumb label={filter.province} href={null} />
+              </>
+            )}
+          </nav>
+        }
+        flush
+      >
+        <div className="overflow-x-auto border-t">
+          <table className="w-full min-w-160 text-sm">
+            <thead>
+              <tr className="text-left text-xs text-muted-foreground">
+                <th className="py-2 pl-4 font-medium">Procuring entity</th>
+                <th className="py-2 font-medium">Type</th>
+                <th className="py-2 text-right font-medium">Notices</th>
+                <th className="py-2 text-right font-medium">Awarded</th>
+                <th className="py-2 text-right font-medium">ABC</th>
+                <th className="py-2 pr-4 text-right font-medium">Awarded amount</th>
+              </tr>
+            </thead>
+            <tbody>
+              {entities.map((e) => {
+                const active = e.id === filter.agency
+                return (
+                  <tr key={e.id} className={cn("border-t hover:bg-muted/40", active && "bg-blue-50")}>
+                    <td className="py-2 pl-4">
+                      <Link
+                        href={href({ agency: active ? null : e.id })}
+                        scroll={false}
+                        className="font-medium text-[#2a78d6] hover:underline"
+                      >
+                        {e.name}
+                      </Link>
+                      <p className="text-xs text-muted-foreground">
+                        {e.province}, {regions.find((r) => r.code === e.region)?.name ?? e.region}
+                      </p>
+                    </td>
+                    <td className="py-2">
+                      <span className="rounded bg-muted px-1.5 py-0.5 text-xs font-medium">{e.type}</span>
+                    </td>
+                    <td className="py-2 text-right tabular-nums">{formatCount(e.notices)}</td>
+                    <td className="py-2 text-right tabular-nums">{formatCount(e.lotsAwarded)}</td>
+                    <td className="py-2 text-right tabular-nums">{pesoCompact(e.abc)}</td>
+                    <td className="py-2 pr-4 text-right font-semibold tabular-nums">{pesoCompact(e.awardedAmount)}</td>
+                  </tr>
+                )
+              })}
+              {!entities.length && (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center text-muted-foreground">
+                    No procuring entities for this area.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
         </div>
+        {entities.length > 0 && overview.awardedAmount > 0 && (
+          <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">
+            These {entities.length} entities account for{" "}
+            {pct(Math.min(1, entities.reduce((a, e) => a + e.awardedAmount, 0) / overview.awardedAmount))} of the awarded
+            amount
+            {overview.noticesPriorYear ? (
+              <>
+                {" "}
+                · bid notices {change(overview.notices, overview.noticesPriorYear) >= 0 ? "up" : "down"}{" "}
+                {pct(Math.abs(change(overview.notices, overview.noticesPriorYear)))} on FY {fy - 1}
+              </>
+            ) : null}
+            .
+          </p>
+        )}
       </SectionCard>
 
-      <SampleDataNote />
+      {/* Footer */}
+      <p className="rounded-lg border border-gray-200 bg-white px-4 py-2.5 text-xs text-gray-500">
+        Data as of {formatAwardDate(asOfDate(fy))} · Source: OCDS Data Store. KPI definitions follow the shared KPI
+        dictionary (BR-DA-014); missing or invalid values are withheld until corrected (BR-DA-016). SAMPLE DATA, not
+        official PhilGEPS or PS-DBM values.
+      </p>
     </div>
   )
 }
 
-function Chip({ label, clear }: { label: string; clear: string }) {
+function AmountBar({ label, value, max, color }: { label: string; value: number; max: number; color: string }) {
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-[#313D85]/10 py-0.5 pr-1 pl-3 font-medium text-[#313D85]">
+    <div className="space-y-1">
+      <div className="flex justify-between text-xs">
+        <span className="text-muted-foreground">{label}</span>
+        <span className="font-semibold tabular-nums">{pesoCompact(value)}</span>
+      </div>
+      <div className="h-2.5 overflow-hidden rounded-full bg-muted">
+        <div className={cn("h-full rounded-full", color)} style={{ width: `${Math.min(100, (value / Math.max(1, max)) * 100)}%` }} />
+      </div>
+    </div>
+  )
+}
+
+function Crumb({ label, href }: { label: string; href: string | null }) {
+  return href ? (
+    <Link href={href} scroll={false} className="text-[#2a78d6] hover:underline">
       {label}
-      <Link href={clear} scroll={false} aria-label={`Clear ${label}`} className="rounded-full p-0.5 hover:bg-[#313D85]/15">
-        <X className="size-3.5" />
-      </Link>
-    </span>
-  )
-}
-
-function MiniStat({ label, value, warn }: { label: string; value: string; warn?: boolean }) {
-  return (
-    <div className={cn("rounded-lg px-3 py-2", warn ? "bg-amber-50" : "bg-muted/60")}>
-      <p className="text-xs text-muted-foreground">{label}</p>
-      <p className="text-base font-semibold tabular-nums">{value}</p>
-    </div>
-  )
-}
-
-function Indicator({
-  code,
-  title,
-  value,
-  detail,
-  href,
-}: {
-  code: string
-  title: string
-  value: string
-  detail?: string
-  href: string
-}) {
-  return (
-    <Link
-      href={href}
-      className="group flex flex-col rounded-lg p-4 border border-gray-200 transition hover:bg-muted/40 hover:ring-foreground/20"
-    >
-      <span className="mb-2 w-fit rounded bg-blue-50 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-blue-700">
-        {code}
-      </span>
-      <span className="text-sm font-medium">{title}</span>
-      <span className="mt-2 text-xl font-semibold tabular-nums">{value}</span>
-      {detail && <span className="mt-1 text-xs text-muted-foreground">{detail}</span>}
-      <span className="mt-auto inline-flex items-center gap-1 pt-3 text-xs font-semibold text-[#2a78d6]">
-        View details <ArrowRight className="size-3 transition-transform group-hover:translate-x-0.5" />
-      </span>
     </Link>
+  ) : (
+    <span className="font-semibold">{label}</span>
   )
 }

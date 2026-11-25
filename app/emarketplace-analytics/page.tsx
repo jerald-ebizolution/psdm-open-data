@@ -1,20 +1,19 @@
-import { Bell, FileText } from "lucide-react"
-import Link from "next/link"
+import { FileText, Filter, Landmark, Tag, TrendingUp } from "lucide-react"
 
 import { TrendChart } from "@/components/analytics/charts"
-import { FilterBar } from "@/components/analytics/filter-bar"
-import { BarList, change, KpiGrid, KpiTile, pct, pesoCompact, SampleDataNote, SectionCard } from "@/components/analytics/ui"
+import { SERIES } from "@/components/analytics/palette"
+import { change, KpiGrid, KpiTile, pct, pesoCompact, SectionCard } from "@/components/analytics/ui"
 import { formatAwardDate, formatCount } from "@/components/ocds/format"
 import { Card } from "@/components/ui/card"
+import { asOfDate } from "@/lib/analytics-mock"
 import { CATALOGUE, getBuyerOptions, getEmarketplaceSummary, parseEmpFilter } from "@/lib/emarketplace-data"
 import { getFiscalYears, resolveFiscalYear } from "@/lib/ocds-fiscal-years"
 import { getRegions } from "@/lib/ocds-regions"
 import { cn } from "@/lib/utils"
-import { ItemsTable } from "./_components/items-table"
+import { EmpFilters } from "./_components/emp-filters"
+import { MostOrderedItems } from "./_components/items-table"
 
 type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
-
-const VIOLET = "#8884D8"
 
 export default async function EmarketplaceAnalytics({ searchParams }: { searchParams: SearchParams }) {
   const [params, fiscalYears, regions] = await Promise.all([searchParams, getFiscalYears(), getRegions()])
@@ -28,292 +27,292 @@ export default async function EmarketplaceAnalytics({ searchParams }: { searchPa
   )
   const s = await getEmarketplaceSummary(filter)
   const fy = filter.fiscalYear
-  const newUploads = s.uploads.filter((u) => u.isNew).length
   const f = s.fulfillment
+  const newUploads = s.uploads.filter((u) => u.isNew).length
+
+  // Savings: overall, and for the bulk items (largest quantities) that have a reference price.
+  const withRef = s.items.filter((i) => i.savings)
+  const bulk = [...withRef].sort((a, b) => b.quantity - a.quantity).slice(0, 5)
+  const bulkSaved = bulk.reduce((a, i) => a + i.savings!.amount, 0)
+  const bulkMarket = bulk.reduce((a, i) => a + i.reference! * i.quantity, 0)
+  const savingsRows = [...s.items].sort((a, b) => b.value - a.value).slice(0, 5)
+
+  const csvRows: (string | number)[][] = [
+    ["Summary", "Active catalogue items", s.activeItems],
+    ["Summary", "Orders placed", s.orders],
+    ["Summary", "Total transaction value (PHP)", Math.round(s.transactionValue)],
+    ["Summary", "Active buyer agencies", s.activeBuyers],
+    ["Summary", "Orders delayed", s.delayed],
+    ["Fulfillment", "Delivered", f.delivered],
+    ["Fulfillment", "Delivered and paid", f.paid],
+    ...s.monthly.filter((m) => m.value !== null).map((m) => ["Transaction value by month (PHP)", m.month, m.value ?? 0]),
+    ...s.items.map((i) => ["Orders by item", `${i.code} ${i.name}`, i.orders]),
+    ...s.utilization.agencies.map((a) => ["Actual vs APP (PHP)", a.name, `${Math.round(a.actual)} / ${Math.round(a.planned)}`]),
+  ]
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Header, filters and key figures */}
+      {/* Header and key figures */}
       <Card className="gap-4 p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="space-y-1">
-            <div className="flex flex-wrap items-center gap-3">
-              <h1 className="text-xl font-semibold tracking-tight text-[#313D85]">eMarketplace Analytics</h1>
-              <Link
-                href="#uploads"
-                className="relative inline-flex items-center gap-1.5 rounded-full bg-violet-50 px-3 py-1 text-xs font-semibold text-violet-800 hover:bg-violet-100"
-                aria-label={`${newUploads} new document uploads`}
-              >
-                <Bell className="size-3.5" aria-hidden />
-                {newUploads} new uploads
-              </Link>
-            </div>
+            <h1 className="text-xl font-semibold tracking-tight text-[#313D85]">eMarketplace Analytics</h1>
             <p className="text-sm text-muted-foreground">
-              Catalogue, orders, fulfillment, savings and APP budget use by agency.
+              Catalogue, orders, fulfillment, savings and budget utilization across buyer agencies.
             </p>
           </div>
-          <FilterBar
-            fiscalYear={fy}
-            fiscalYears={fiscalYears}
-            selects={[
-              { param: "region", label: "Region", allLabel: "All regions", value: filter.region, options: regions },
-              { param: "agency", label: "Agency", allLabel: "All agencies", value: filter.agency, options: agencies, className: "w-60 bg-white" },
-              {
-                param: "item",
-                label: "Item",
-                allLabel: "All items",
-                value: filter.item,
-                options: CATALOGUE.map((i) => ({ code: i.code, name: i.name })),
-                className: "w-56 bg-white",
-              },
-            ]}
-          />
+          <div className="flex flex-wrap gap-2">
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+              Sample data
+            </span>
+            <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800">
+              External · Authenticated (summary public)
+            </span>
+            <span className="rounded-md border border-gray-200 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
+              FY {fy}
+            </span>
+          </div>
         </div>
 
-        <KpiGrid>
-          <KpiTile tone="violet" label="Active Catalogue Items" value={formatCount(s.activeItems)} caption="Currently listed" />
-          <KpiTile tone="blue" label="Orders Placed" value={formatCount(s.orders)} caption="Checkouts this year" />
+        <KpiGrid columns={5}>
           <KpiTile
-            tone="green"
-            label="Total Transaction Value"
-            value={pesoCompact(s.transactionValue)}
-            delta={
-              s.transactionValuePriorYear
-                ? { value: change(s.transactionValue, s.transactionValuePriorYear), label: "vs last year" }
-                : undefined
-            }
-            caption="Gross, all orders"
+            tone="blue"
+            label="Active Catalogue Items"
+            value={formatCount(s.activeItems)}
+            caption={s.itemsAddedThisQuarter ? `+${formatCount(s.itemsAddedThisQuarter)} this quarter` : "Selected item"}
           />
           <KpiTile
             tone="plain"
+            label="Orders Placed"
+            value={formatCount(s.orders)}
+            delta={s.ordersPriorYear ? { value: change(s.orders, s.ordersPriorYear), label: "vs last year" } : undefined}
+          />
+          <KpiTile tone="green" label="Total Transaction Value" value={pesoCompact(s.transactionValue)} caption="Gross amount" />
+          <KpiTile
+            tone="violet"
             label="Active Buyer Agencies"
             value={formatCount(s.activeBuyers)}
-            caption={`${pct(s.activeBuyers / Math.max(1, s.centralizedAgencies))} of agencies buying via PS-DBM`}
+            caption={`${pct(s.activeBuyers / Math.max(1, s.activeAgencies), 0)} of active agencies`}
+          />
+          <KpiTile
+            tone="red"
+            label="Orders Delayed"
+            value={formatCount(s.delayed)}
+            caption={`${pct(s.delayed / Math.max(1, f.checkouts))} of checkouts`}
           />
         </KpiGrid>
       </Card>
 
-      {/* Fulfillment, delays, savings */}
-      <div className="grid gap-5 lg:grid-cols-3">
-        <SectionCard title="Order Fulfillment" description="Checkouts → delivered → paid">
-          <div className="space-y-2">
+      {/* Filters */}
+      <EmpFilters
+        agency={filter.agency}
+        agencies={agencies}
+        item={filter.item}
+        items={CATALOGUE.map((i) => ({ code: i.code, name: i.name }))}
+        region={filter.region}
+        regions={regions}
+        fiscalYear={fy}
+        fiscalYears={fiscalYears}
+        csv={{ filename: `emarketplace-fy${fy}.csv`, header: ["Section", "Item", "Value"], rows: csvRows }}
+      />
+
+      {/* Transaction value trend + fulfillment */}
+      <div className="grid gap-5 lg:grid-cols-5">
+        <SectionCard
+          className="lg:col-span-3"
+          icon={TrendingUp}
+          title="Total Transaction Value by Month"
+          description={`Gross amount (BR-DA-012) · ${fy} vs ${fy - 1}`}
+        >
+          <TrendChart
+            data={s.monthly}
+            xKey="month"
+            format="peso"
+            height={300}
+            series={[
+              { key: "value", label: String(fy), color: SERIES.blue, variant: "area" },
+              { key: "priorValue", label: String(fy - 1), color: SERIES.orange, dashed: true },
+            ]}
+          />
+        </SectionCard>
+
+        <SectionCard
+          className="lg:col-span-2"
+          icon={Filter}
+          title="Fulfillment Efficiency"
+          description="Delivered and paid vs. checkouts"
+        >
+          <div className="space-y-3">
             {[
-              { label: "Checkouts", value: f.checkouts, cls: "bg-[#4c3fb0]" },
-              { label: "Delivered", value: f.delivered, cls: "bg-[#6250d6]" },
-              { label: "Paid", value: f.paid, cls: "bg-[#9a8ff0]" },
-            ].map((step) => (
-              <div key={step.label} className="flex justify-center">
-                <div
-                  className={cn("rounded-md py-2 text-center text-sm font-semibold text-white", step.cls)}
-                  style={{ width: `${Math.max(35, (step.value / Math.max(1, f.checkouts)) * 100)}%` }}
-                >
-                  {step.label} · {formatCount(step.value)}
+              { label: "Checkouts", value: f.checkouts, color: "bg-[#93c5fd]" },
+              { label: "Delivered", value: f.delivered, color: "bg-[#0088FE]" },
+              { label: "Delivered and paid", value: f.paid, color: "bg-[#15803d]" },
+            ].map((step, i) => (
+              <div key={step.label} className="space-y-1">
+                <div className="flex items-baseline justify-between text-sm">
+                  <span>{step.label}</span>
+                  <span className="tabular-nums">
+                    <span className="font-semibold">{formatCount(step.value)}</span>
+                    {i > 0 && (
+                      <span className="text-xs text-muted-foreground"> {pct(step.value / Math.max(1, f.checkouts))}</span>
+                    )}
+                  </span>
+                </div>
+                <div className="h-2.5 overflow-hidden rounded-full bg-muted">
+                  <div
+                    className={cn("h-full rounded-full", step.color)}
+                    style={{ width: `${(step.value / Math.max(1, f.checkouts)) * 100}%` }}
+                  />
                 </div>
               </div>
             ))}
           </div>
-          <dl className="mt-5 grid grid-cols-2 gap-3 text-center">
-            <div className="rounded-lg bg-muted/60 px-2 py-2">
-              <dt className="text-xs text-muted-foreground">Delivered</dt>
-              <dd className="text-base font-semibold tabular-nums">{pct(f.delivered / Math.max(1, f.checkouts))}</dd>
-              <dd className="text-xs text-muted-foreground">avg {f.daysToDeliver.toFixed(0)} days</dd>
-            </div>
-            <div className="rounded-lg bg-muted/60 px-2 py-2">
-              <dt className="text-xs text-muted-foreground">Paid</dt>
-              <dd className="text-base font-semibold tabular-nums">{pct(f.paid / Math.max(1, f.checkouts))}</dd>
-              <dd className="text-xs text-muted-foreground">avg {f.daysToPay.toFixed(0)} days after delivery</dd>
-            </div>
-          </dl>
-        </SectionCard>
 
-        <SectionCard title="Delay Reasons" description={`${formatCount(f.checkouts - f.paid)} orders not yet delivered or paid`}>
-          <BarList items={f.delays} color="#FFBB28" label="Orders" />
-        </SectionCard>
-
-        <SectionCard title="Procurement Savings" description="Catalogue (bulk) price vs. open-market price">
-          {s.savings.covered ? (
-            <>
-              <p className="text-2xl font-semibold text-emerald-700 tabular-nums">{pct(s.savings.rate)}</p>
-              <p className="text-sm text-muted-foreground">
-                {pesoCompact(s.savings.amount)} saved against open-market prices
-              </p>
-              <div className="mt-4 space-y-3 text-sm">
-                <div>
-                  <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                    <span>Open-market price</span>
-                    <span>100%</span>
-                  </div>
-                  <div className="h-2 rounded-full bg-gray-400" />
-                </div>
-                <div>
-                  <div className="mb-1 flex justify-between text-xs text-muted-foreground">
-                    <span>Catalogue price</span>
-                    <span>{pct(1 - s.savings.rate, 0)}</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-muted">
-                    <div className="h-full rounded-full" style={{ width: `${(1 - s.savings.rate) * 100}%`, background: VIOLET }} />
-                  </div>
-                </div>
-              </div>
-            </>
-          ) : (
-            <p className="text-sm text-muted-foreground">Savings are not shown: no open-market reference price for this selection.</p>
-          )}
-          <p className="mt-4 text-xs text-muted-foreground">
-            Based on {s.savings.covered} of {s.savings.itemCount} items with a reference price. Items without one are left out.
-          </p>
+          <p className="mt-5 text-sm font-semibold">Top delay reasons</p>
+          <ul className="mt-1 divide-y text-sm">
+            {f.delays.map((d) => (
+              <li key={d.label} className="flex items-center justify-between gap-3 py-2.5">
+                <span>{d.label}</span>
+                <span className="font-semibold tabular-nums">{formatCount(d.value)}</span>
+              </li>
+            ))}
+          </ul>
         </SectionCard>
       </div>
 
-      {/* Orders trend + recent uploads */}
-      <div className="grid gap-5 lg:grid-cols-5">
-        <SectionCard className="lg:col-span-3" title="Order Volume" description={`Orders placed per month, FY ${fy}`}>
-          <TrendChart
-            data={s.monthly}
-            xKey="month"
-            height={280}
-            series={[{ key: "orders", label: "Orders", color: VIOLET, variant: "area" }]}
-          />
-        </SectionCard>
+      {/* Most ordered items + savings */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        <MostOrderedItems items={s.items.map((i) => ({ code: i.code, name: i.name, orders: i.orders, value: i.value }))} />
 
-        <div id="uploads" className="scroll-mt-4 lg:col-span-2">
-          <SectionCard
-            className="h-full"
-            title="Recent Document Uploads"
-            action={
-              newUploads > 0 && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-violet-600 px-2 py-0.5 text-xs font-semibold text-white">
-                  <Bell className="size-3" aria-hidden /> {newUploads} new
+        <SectionCard
+          icon={Tag}
+          title="Savings"
+          description="Formula from the shared KPI dictionary (BR-OD-019); hidden when the reference price is missing"
+        >
+          <div className="grid grid-cols-2 gap-3">
+            <div className="rounded-lg border border-green-100 bg-green-50/70 px-3 py-2.5">
+              <p className="text-xs text-gray-600">Catalogue vs. open market</p>
+              <p className="text-xl font-semibold text-green-700 tabular-nums">{withRef.length ? pct(s.savings.rate) : "—"}</p>
+              <p className="text-xs text-gray-500">{pesoCompact(s.savings.amount)} saved</p>
+            </div>
+            <div className="rounded-lg border border-blue-100 bg-blue-50/70 px-3 py-2.5">
+              <p className="text-xs text-gray-600">Bulk items vs. open market</p>
+              <p className="text-xl font-semibold text-blue-700 tabular-nums">{bulkMarket ? pct(bulkSaved / bulkMarket) : "—"}</p>
+              <p className="text-xs text-gray-500">Top {bulk.length} items by quantity · live from orders</p>
+            </div>
+          </div>
+          <ul className="mt-3 divide-y text-sm">
+            {savingsRows.map((i) => (
+              <li key={i.code} className="grid grid-cols-[1fr_auto_4.5rem] items-center gap-3 py-2.5">
+                <span className="truncate" title={i.name}>
+                  {i.name}
                 </span>
-              )
-            }
-          >
-            <ul className="divide-y text-sm">
-              {s.uploads.map((u) => (
-                <li key={u.id} className="flex items-start gap-3 py-2.5">
-                  <FileText className={cn("mt-0.5 size-4 shrink-0", u.isNew ? "text-violet-600" : "text-muted-foreground")} aria-hidden />
-                  <div className="min-w-0 flex-1">
-                    <p className={cn("leading-snug", u.isNew && "font-semibold")}>{u.title}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {u.kind} · {formatAwardDate(u.uploadedOn)}
-                    </p>
-                  </div>
-                  {u.isNew && <span className="mt-1.5 size-2 shrink-0 rounded-full bg-violet-600" aria-label="New" />}
-                </li>
-              ))}
-            </ul>
-          </SectionCard>
-        </div>
+                <span className="text-right text-muted-foreground tabular-nums">{pesoCompact(i.value)}</span>
+                {i.savings ? (
+                  <span className="text-right font-semibold text-green-700 tabular-nums">{pct(i.savings.rate)}</span>
+                ) : (
+                  <span className="text-right text-xs text-muted-foreground" title="No open-market reference price">
+                    Withheld
+                  </span>
+                )}
+              </li>
+            ))}
+          </ul>
+        </SectionCard>
       </div>
 
-      {/* Most ordered items */}
-      <SectionCard title="Most Ordered Items" description="Specific catalogue items by UNSPSC code" flush>
-        <ItemsTable key={`${fy}-${filter.region}-${filter.agency}-${filter.item}`} items={s.items} />
-      </SectionCard>
-
-      {/* Budget utilization */}
-      <SectionCard title="APP Budget Utilization" description="Actual orders against the APP-CSE plan">
-        <div className="grid gap-8 lg:grid-cols-2">
-          <div>
-            <p className="mb-3 text-sm font-semibold">By agency classification</p>
-            <UtilizationList rows={s.utilization.byType.map((t) => ({ key: t.code, label: t.label, planned: t.planned, actual: t.actual }))} />
-          </div>
-          <div>
-            <p className="mb-3 text-sm font-semibold">Largest buyer agencies</p>
-            <UtilizationList rows={s.utilization.agencies.map((a) => ({ key: a.id, label: a.name, planned: a.planned, actual: a.actual }))} />
-          </div>
-        </div>
-      </SectionCard>
-
-      {/* Supplier performance + buyer adoption */}
+      {/* Budget utilization + uploads */}
       <div className="grid gap-5 lg:grid-cols-5">
-        <SectionCard className="lg:col-span-3" title="Supplier Performance" description="Delivery record of the most-used suppliers" flush>
+        <SectionCard
+          className="lg:col-span-3"
+          icon={Landmark}
+          title="Budget Utilization by Agency"
+          description="APP allocation vs. actual eMarketplace spend"
+          flush
+        >
           <div className="overflow-x-auto border-t">
-            <table className="w-full min-w-[480px] text-sm">
-              <thead>
+            <table className="w-full min-w-130 text-sm">
+              <thead className="bg-muted/50">
                 <tr className="text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-4 font-medium">Supplier</th>
-                  <th className="py-2 text-right font-medium">Orders</th>
-                  <th className="py-2 font-medium">On-time delivery</th>
-                  <th className="py-2 pr-4 text-right font-medium">Avg. days</th>
+                  <th className="py-2.5 pl-4 font-medium">Agency</th>
+                  <th className="py-2.5 text-right font-medium">APP</th>
+                  <th className="py-2.5 text-right font-medium">Actual</th>
+                  <th className="w-[34%] py-2.5 pr-4 pl-6 font-medium">Utilization</th>
                 </tr>
               </thead>
               <tbody>
-                {s.suppliers.map((sp) => (
-                  <tr key={sp.name} className="border-t">
-                    <td className="py-2 pl-4 font-medium">{sp.name}</td>
-                    <td className="py-2 text-right tabular-nums">{formatCount(sp.orders)}</td>
-                    <td className="w-[35%] px-3 py-2">
-                      <div className="flex items-center gap-2">
-                        <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-                          <span
-                            className={cn("block h-full rounded-full", sp.onTime < 0.8 ? "bg-amber-500" : "bg-emerald-600")}
-                            style={{ width: `${sp.onTime * 100}%` }}
-                          />
-                        </span>
-                        <span className="w-10 text-right tabular-nums">{pct(sp.onTime, 0)}</span>
-                      </div>
+                {s.utilization.agencies.map((a) => {
+                  const rate = a.planned ? a.actual / a.planned : 0
+                  return (
+                    <tr key={a.id} className="border-t">
+                      <td className="max-w-64 truncate py-2.5 pl-4" title={a.name}>
+                        {a.name}
+                      </td>
+                      <td className="py-2.5 text-right tabular-nums">{pesoCompact(a.planned)}</td>
+                      <td className="py-2.5 text-right tabular-nums">{pesoCompact(a.actual)}</td>
+                      <td className="py-2.5 pr-4 pl-6">
+                        <div className="flex items-center gap-3">
+                          <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
+                            <span
+                              className={cn("block h-full rounded-full", rate < 0.5 ? "bg-[#f97316]" : "bg-[#0088FE]")}
+                              style={{ width: `${Math.min(1, rate) * 100}%` }}
+                            />
+                          </span>
+                          <span className="w-10 text-right font-semibold tabular-nums">{pct(rate, 0)}</span>
+                        </div>
+                      </td>
+                    </tr>
+                  )
+                })}
+                {!s.utilization.agencies.length && (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center text-muted-foreground">
+                      No APP-CSE for the selected filters.
                     </td>
-                    <td className="py-2 pr-4 text-right tabular-nums">{sp.avgDays.toFixed(0)}</td>
                   </tr>
-                ))}
+                )}
               </tbody>
             </table>
           </div>
+          <p className="border-t px-4 py-2.5 text-xs text-muted-foreground">Orange: below 50% of the APP allocation.</p>
         </SectionCard>
 
-        <SectionCard className="lg:col-span-2" title="Buyer Adoption">
-          <p className="text-2xl font-semibold tabular-nums">{pct(s.activeBuyers / Math.max(1, s.centralizedAgencies))}</p>
-          <p className="text-sm text-muted-foreground">
-            of {formatCount(s.centralizedAgencies)} agencies with an APP-CSE placed at least one order
-          </p>
-          <div className="mt-3 h-2 overflow-hidden rounded-full bg-muted">
-            <div
-              className="h-full rounded-full"
-              style={{ width: `${(s.activeBuyers / Math.max(1, s.centralizedAgencies)) * 100}%`, background: VIOLET }}
-            />
-          </div>
-          <dl className="mt-5 grid grid-cols-2 gap-3">
-            <div className="rounded-lg bg-muted/60 px-3 py-2">
-              <dt className="text-xs text-muted-foreground">Ordering agencies</dt>
-              <dd className="text-base font-semibold tabular-nums">{formatCount(s.activeBuyers)}</dd>
-            </div>
-            <div className="rounded-lg bg-violet-50 px-3 py-2">
-              <dt className="text-xs text-muted-foreground">First-time buyers</dt>
-              <dd className="text-base font-semibold tabular-nums">{formatCount(s.firstTimeBuyers)}</dd>
-            </div>
-          </dl>
+        <SectionCard
+          className="lg:col-span-2"
+          icon={FileText}
+          title="Recent Document Uploads"
+          action={
+            newUploads > 0 && (
+              <span
+                className="flex size-6 items-center justify-center rounded-full bg-[#1d4ed8] text-xs font-semibold text-white"
+                aria-label={`${newUploads} new uploads`}
+              >
+                {newUploads}
+              </span>
+            )
+          }
+        >
+          <ul className="divide-y text-sm">
+            {s.uploads.slice(0, 5).map((u) => (
+              <li key={u.id} className="flex items-start gap-3 py-2.5">
+                <FileText className={cn("mt-0.5 size-4 shrink-0", u.isNew ? "text-[#1d4ed8]" : "text-muted-foreground")} aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <p className={cn("leading-snug", u.isNew && "font-semibold")}>{u.title}</p>
+                  <p className="text-xs text-muted-foreground">
+                    {u.kind} · {formatAwardDate(u.uploadedOn)}
+                  </p>
+                </div>
+              </li>
+            ))}
+          </ul>
         </SectionCard>
       </div>
 
-      <SampleDataNote />
+      {/* Footer */}
+      <p className="px-1 text-xs text-gray-500">
+        Data as of {formatAwardDate(asOfDate(fy))} · Source: eMarketplace orders, checkouts, deliveries and payments; APP
+        module · SAMPLE DATA, not official PhilGEPS or PS-DBM values.
+      </p>
     </div>
-  )
-}
-
-function UtilizationList({ rows }: { rows: { key: string; label: string; planned: number; actual: number }[] }) {
-  if (!rows.length) return <p className="text-sm text-muted-foreground">No APP-CSE for the selected filters.</p>
-  return (
-    <ul className="space-y-3">
-      {rows.map((r) => {
-        const rate = r.planned ? r.actual / r.planned : 0
-        return (
-          <li key={r.key} className="space-y-1">
-            <div className="flex items-baseline justify-between gap-3 text-sm">
-              <span className="truncate" title={r.label}>
-                {r.label}
-              </span>
-              <span className="shrink-0 font-semibold tabular-nums">{pct(rate, 0)}</span>
-            </div>
-            <div className="h-2 overflow-hidden rounded-full bg-muted" title={`${pesoCompact(r.actual)} of ${pesoCompact(r.planned)}`}>
-              <div className="h-full rounded-full" style={{ width: `${Math.min(1, rate) * 100}%`, background: VIOLET }} />
-            </div>
-            <p className="text-xs text-muted-foreground">
-              {pesoCompact(r.actual)} of {pesoCompact(r.planned)} planned
-            </p>
-          </li>
-        )
-      })}
-    </ul>
   )
 }

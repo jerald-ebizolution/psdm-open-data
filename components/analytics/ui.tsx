@@ -147,11 +147,48 @@ export function SampleDataNote() {
 export function SplitBar({
   parts,
   format = "count",
+  donut,
 }: {
   parts: { label: string; value: number; color?: string }[]
   format?: ValueFormat
+  /** Donut with a centre figure instead of a full pie. */
+  donut?: { value: string; caption?: string }
 }) {
-  return <PieChart parts={parts} format={format} />
+  return <PieChart parts={parts} format={format} donut={donut} />
+}
+
+/** Parts of a whole as one horizontal 100% bar, with a legend row of counts and shares. */
+export function StackedBar({
+  parts,
+}: {
+  parts: { label: string; value: number; color: string }[]
+}) {
+  const total = parts.reduce((a, p) => a + p.value, 0) || 1
+  return (
+    <div className="space-y-3">
+      <div className="flex h-5 gap-0.5 overflow-hidden rounded-md" role="img" aria-label={parts.map((p) => `${p.label} ${pct(p.value / total)}`).join(", ")}>
+        {parts.map((p) => (
+          <div
+            key={p.label}
+            title={`${p.label}: ${p.value.toLocaleString("en-PH")} (${pct(p.value / total)})`}
+            style={{ width: `${(p.value / total) * 100}%`, background: p.color }}
+          />
+        ))}
+      </div>
+      <ul className="flex flex-wrap gap-x-6 gap-y-2">
+        {parts.map((p) => (
+          <li key={p.label} className="text-xs">
+            <span className="flex items-center gap-1.5 text-gray-600">
+              <span className="size-2.5 rounded-sm" style={{ background: p.color }} aria-hidden />
+              {p.label}
+            </span>
+            <span className="font-semibold text-gray-900 tabular-nums">{p.value.toLocaleString("en-PH")}</span>{" "}
+            <span className="text-gray-500 tabular-nums">{pct(p.value / total)}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
 }
 
 /** Numbered top-N list: rank · name (+ detail) · value, with a thin bar under each row. */

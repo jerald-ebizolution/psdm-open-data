@@ -322,3 +322,182 @@ export async function getRotationMonitor(f: CollusionFilter): Promise<RotationMo
     ],
   }
 }
+
+// ---------------------------------------------------------------------------
+// Cluster view (page): groups of 3+ suppliers that bid together with signals
+// ---------------------------------------------------------------------------
+
+/** Months the date range covers; the data year is the latest collusion year. */
+export const RANGE_MONTHS = [12, 24, 36] as const
+export const MIN_SCORES = [0, 20, 40, 60, 70] as const
+
+export type ClusterBand = "high" | "medium" | "low"
+/** Cluster risk bands: 70–100 high, 40–69 medium, below 40 low. */
+export const clusterBandOf = (score: number): ClusterBand => (score >= 70 ? "high" : score >= 40 ? "medium" : "low")
+
+export type ClusterSignal = { key: string; label: string; found: boolean; detail: string }
+
+export type Cluster = {
+  id: string
+  label: string
+  members: string[]
+  sharedTenders: number
+  region: string
+  score: number
+  band: ClusterBand
+  signals: ClusterSignal[]
+  clusteredLots: number
+  referred: boolean
+}
+
+export type CollusionView = {
+  months: number
+  region: string | null
+  agencyType: AgencyType | null
+  minScore: number
+  q: string
+}
+
+export function parseCollusionView(params: Params, regionCodes: string[]): CollusionView {
+  const months = Number(first(params.months))
+  const minScore = Number(first(params.minScore))
+  const region = first(params.region)
+  const type = first(params.agencyType)
+  return {
+    months: (RANGE_MONTHS as readonly number[]).includes(months) ? months : 24,
+    region: region && regionCodes.includes(region) ? region : null,
+    agencyType: AGENCY_TYPES.some((t) => t.code === type) ? (type as AgencyType) : null,
+    minScore: (MIN_SCORES as readonly number[]).includes(minScore) ? minScore : 40,
+    q: first(params.q)?.trim() ?? "",
+  }
+}
+
+export type CollusionDashboard = {
+  network: BidderNetwork
+  /** Clusters at or above the minimum score, highest first, lettered A, B, C… */
+  clusters: Cluster[]
+  kpis: {
+    suppliers: number
+    clusters: number
+    highRisk: number
+    clusteredLots: number
+    referred: number
+  }
+}
+
+export async function getCollusionDashboard(v: CollusionView): Promise<CollusionDashboard> {
+  const toYear = COLLUSION_YEARS[0]
+  const f: CollusionFilter = {
+    fromYear: toYear - Math.round(v.months / 12) + 1,
+    toYear,
+    region: v.region,
+    agencyType: v.agencyType,
+  }
+  const network = await getBidderNetwork(f)
+  const ids = new Set(network.suppliers.map((s) => s.id))
+
+  // Candidate groups: the cartel-like groups, plus any other component of
+  // signal-carrying links with three or more suppliers.
+  const groups: string[][] = GROUP_SIZES.map((_, g) =>
+    BASE.suppliers.filter((s) => s.group === g).map((s) => s.id)
+  )
+  const loose = network.edges.filter((e) => e.signals.length > 0)
+  const inGroup = new Set(groups.flat())
+  const adj = new Map<string, string[]>()
+  for (const e of loose) {
+    if (inGroup.has(e.source) || inGroup.has(e.target)) continue
+    adj.set(e.source, [...(adj.get(e.source) ?? []), e.target])
+    adj.set(e.target, [...(adj.get(e.target) ?? []), e.source])
+  }
+  const seen = new Set<string>()
+  for (const start of adj.keys()) {
+    if (seen.has(start)) continue
+    const comp: string[] = []
+    const stack = [start]
+    while (stack.length) {
+      const n = stack.pop()!
+      if (seen.has(n)) continue
+      seen.add(n)
+      comp.push(n)
+      stack.push(...(adj.get(n) ?? []))
+    }
+    if (comp.length >= 3) groups.push(comp)
+  }
+
+  const supplierOf = new Map(network.suppliers.map((s) => [s.id, s]))
+  const all = groups
+    .map((members) => members.filter((m) => ids.has(m)))
+    .filter((members) => members.length >= 3)
+    .map((members) => {
+      const set = new Set(members)
+      const edges = network.edges.filter((e) => set.has(e.source) && set.has(e.target))
+      const r = rng(`07-cluster-${members.join("-")}-${v.months}`)
+      const has = (k: SignalKey) => edges.some((e) => e.signals.includes(k))
+      const shared = Math.max(...edges.map((e) => e.sharedTenders), 0)
+      const meanRisk = edges.reduce((s, e) => s + e.risk, 0) / Math.max(1, edges.length)
+      const score = Math.max(5, Math.min(99, Math.round(meanRisk * 0.9 + members.length * 2 - (edges.length < members.length ? 12 : 0))))
+      const withContact = new Set(
+        edges.filter((e) => e.signals.includes("address") || e.signals.includes("contact")).flatMap((e) => [e.source, e.target])
+      ).size
+      const clusteredLots = has("price") ? Math.round(shared * between(r, 0.3, 0.6)) : 0
+      const signals: ClusterSignal[] = [
+        {
+          key: "address",
+          label: "Shared address or contacts",
+          found: withContact > 0,
+          detail: withContact ? `${withContact} suppliers share one registered address or contact` : "Not observed",
+        },
+        {
+          key: "rotation",
+          label: "Alternating win-loss pattern",
+          found: has("rotation"),
+          detail: has("rotation") ? `Wins rotate across ${Math.round(shared * between(r, 0.6, 0.9))} of ${shared} tenders` : "Not observed",
+        },
+        {
+          key: "metadata",
+          label: "Identical document metadata",
+          found: has("metadata"),
+          detail: has("metadata") ? `Same author on ${Math.round(between(r, 4, 18))} bid documents` : "Not observed",
+        },
+        {
+          key: "price",
+          label: "Bids within 0.5% of each other",
+          found: has("price"),
+          detail: has("price") ? `${clusteredLots} lots with bids inside ±0.5%` : "Not observed",
+        },
+        {
+          key: "subcontract",
+          label: "Regular mutual subcontracting",
+          found: has("subcontract"),
+          detail: has("subcontract") ? `${Math.round(between(r, 2, 9))} subcontracts between members` : "Not observed",
+        },
+      ]
+      return {
+        members: members.sort((a, b) => (supplierOf.get(b)?.tenders ?? 0) - (supplierOf.get(a)?.tenders ?? 0)),
+        sharedTenders: shared,
+        region: supplierOf.get(members[0])?.region ?? "",
+        score,
+        band: clusterBandOf(score),
+        signals,
+        clusteredLots,
+        referred: score >= 70 ? r() < 0.75 : score >= 55 && r() < 0.25,
+      }
+    })
+    .sort((a, b) => b.score - a.score)
+    .map((c, i) => ({ ...c, id: `CL-${i + 1}`, label: `Cluster ${String.fromCharCode(65 + i)}` }))
+
+  const clusters = all.filter((c) => c.score >= v.minScore)
+  return {
+    network,
+    clusters,
+    kpis: {
+      suppliers: network.suppliers.filter(
+        (s) => network.edges.some((e) => (e.source === s.id || e.target === s.id) && e.sharedTenders >= 2)
+      ).length,
+      clusters: all.length,
+      highRisk: all.filter((c) => c.band === "high").length,
+      clusteredLots: all.reduce((s, c) => s + c.clusteredLots, 0),
+      referred: all.filter((c) => c.referred).length,
+    },
+  }
+}

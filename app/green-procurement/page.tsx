@@ -1,212 +1,218 @@
-import { ArrowLeft, BadgeCheck, ScanText, Tag } from "lucide-react"
-import Link from "next/link"
+import { BarChart3, Globe, Leaf, PieChart, ShieldCheck } from "lucide-react"
 
-import { FilterBar } from "@/components/analytics/filter-bar"
-import { BarList, KpiGrid, KpiTile, pct, pesoCompact, SampleDataNote, SectionCard } from "@/components/analytics/ui"
+import { change, KpiGrid, KpiTile, pct, pesoCompact, SectionCard } from "@/components/analytics/ui"
 import { formatAwardDate, formatCount } from "@/components/ocds/format"
 import { Card } from "@/components/ui/card"
-import { CHANNELS, GPP_CATEGORIES, getGppSummary, GRID_FACTOR, parseGppFilter, VEHICLE_FACTOR } from "@/lib/green-procurement-data"
+import { asOfDate } from "@/lib/analytics-mock"
+import { type Certification, GPP_CATEGORIES, getGppSummary } from "@/lib/green-procurement-data"
+import { getSupplierOverview, LATEST_YEAR } from "@/lib/merchant-analytics-data"
 import { getFiscalYears, resolveFiscalYear } from "@/lib/ocds-fiscal-years"
-import { getRegions } from "@/lib/ocds-regions"
 import { cn } from "@/lib/utils"
-import { DatasetDownloads } from "./_components/dataset-downloads"
+import { ComplianceGrid } from "./_components/compliance-grid"
+import { DatasetButton } from "./_components/dataset-downloads"
 
-type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
+/** How energy-saving categories read in the carbon footprint card. */
+const CARBON_LABEL: Record<string, string> = {
+  lighting: "Energy-efficient lighting",
+  cooling: "Inverter air conditioners",
+  it: "Efficient IT equipment",
+  vehicles: "Clean vehicles",
+}
 
-const GREEN = "#15803d"
-const tonnes = (n: number) => `${formatCount(Math.round(n))} tCO₂e`
+const CERT_STYLE: Record<Certification, string> = {
+  "DENR Green Choice": "bg-green-50 text-green-800 ring-green-200",
+  "DOE energy label": "bg-emerald-50 text-emerald-800 ring-emerald-200",
+  "Energy efficiency label": "bg-teal-50 text-teal-800 ring-teal-200",
+}
 
-export default async function GreenProcurement({ searchParams }: { searchParams: SearchParams }) {
-  const [params, fiscalYears, regions] = await Promise.all([searchParams, getFiscalYears(), getRegions()])
-  const filter = parseGppFilter(params, resolveFiscalYear(params.fy, fiscalYears), regions.map((r) => r.code))
-  const s = await getGppSummary(filter)
-  const fy = filter.fiscalYear
-  const category = GPP_CATEGORIES.find((c) => c.code === filter.category)
-  const drilled = category ? s.categories.find((c) => c.code === category.code) : null
+export default async function GreenProcurement() {
+  const fiscalYears = await getFiscalYears()
+  // No filters: the present fiscal year, nationwide, every channel.
+  const fy = resolveFiscalYear(undefined, fiscalYears)
+  const [s, merchants] = await Promise.all([
+    getGppSummary({ fiscalYear: fy, region: null, channel: null, category: null }),
+    getSupplierOverview({ fromYear: LATEST_YEAR, toYear: LATEST_YEAR, region: null, orgType: null, category: null }),
+  ])
 
-  const link = (changes: Record<string, string | null>) => {
-    const next = new URLSearchParams()
-    const base: Record<string, string | null> = { fy: String(fy), region: filter.region, channel: filter.channel, category: filter.category, ...changes }
-    for (const [k, v] of Object.entries(base)) if (v) next.set(k, v)
-    return `?${next}`
-  }
-  const maxCompliance = Math.max(0.01, ...s.categories.map((c) => c.compliance))
+  const share = s.greenSpend / Math.max(1, s.totalSpend)
+  const maxYear = Math.max(1, ...s.byYear.map((y) => y.greenSpend))
+  const carbon = Object.entries(
+    s.energy.reduce<Record<string, number>>((acc, e) => ({ ...acc, [e.category]: (acc[e.category] ?? 0) + e.tco2e }), {})
+  )
+    .map(([code, value]) => ({ label: CARBON_LABEL[code] ?? code, value }))
+    .sort((a, b) => b.value - a.value)
+  const maxCarbon = Math.max(1, ...carbon.map((c) => c.value))
+  const kindOf = Object.fromEntries(GPP_CATEGORIES.map((c) => [c.code, c.kind]))
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Header, filters, key figures */}
+      {/* Header and key figures */}
       <Card className="gap-4 p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold tracking-tight text-[#313D85]">Green Procurement</h1>
-            <p className="text-sm text-muted-foreground">
-              Green spend and compliance, certified suppliers and products, and the carbon savings of what agencies buy.
-            </p>
+        <div className="space-y-2">
+          <h1 className="text-xl font-semibold tracking-tight text-[#313D85]">Green Procurement</h1>
+          <p className="text-sm text-muted-foreground">
+            Green Public Procurement compliance, green spend, estimated carbon savings and SDG alignment.
+          </p>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+              Sample data
+            </span>
+            <span className="rounded-full border border-green-200 bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-800">
+              External · Public
+            </span>
+            <DatasetButton data={{ categories: s.categories, energy: s.energy, denrProducts: s.denrProducts }} fiscalYear={fy} />
+            <span className="rounded-md border border-gray-200 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
+              FY {fy}
+            </span>
           </div>
-          <FilterBar
-            fiscalYear={fy}
-            fiscalYears={fiscalYears}
-            selects={[
-              { param: "region", label: "Region", allLabel: "All regions", value: filter.region, options: regions },
-              { param: "channel", label: "Channel", allLabel: "All channels", value: filter.channel, options: CHANNELS, className: "w-40 bg-white" },
-              {
-                param: "category",
-                label: "Category",
-                allLabel: "All categories",
-                value: filter.category,
-                options: GPP_CATEGORIES.map((c) => ({ code: c.code, name: c.name })),
-                className: "w-56 bg-white",
-              },
-            ]}
-          />
         </div>
 
         <KpiGrid columns={5}>
-          <KpiTile tone="green" label="Green Spend" value={pesoCompact(s.greenSpend)} caption="eMarketplace and e-Bidding" />
-          <KpiTile tone="green" label="GPP Share of Total" value={pct(s.greenSpend / Math.max(1, s.totalSpend))} caption={`of ${pesoCompact(s.totalSpend)} procured`} />
-          <KpiTile tone="plain" label="Green-Certified Suppliers" value={formatCount(s.certifiedSuppliers)} caption="DENR-certified" />
           <KpiTile
-            tone="blue"
-            label="Compliant Agencies"
-            value={formatCount(s.compliantAgencies)}
-            caption={`${pct(s.compliantAgencies / Math.max(1, s.agencies))} of agencies meet GPP targets`}
+            tone="green"
+            label="Green Spend"
+            value={pesoCompact(s.greenSpend)}
+            delta={s.greenSpendPriorYear ? { value: change(s.greenSpend, s.greenSpendPriorYear), label: "vs last year" } : undefined}
           />
-          <KpiTile tone="amber" label="Avoided Emissions" value={formatCount(Math.round(s.tco2e))} caption="tCO₂e per year" />
+          <KpiTile tone="blue" label="GPP Share of Total" value={pct(share)} caption="Target: to be set by GPPB" />
+          <KpiTile
+            tone="plain"
+            label="Green-Certified Suppliers"
+            value={formatCount(s.certifiedSuppliers)}
+            caption={`${pct(s.certifiedSuppliers / Math.max(1, merchants.registered))} of registered`}
+          />
+          <KpiTile tone="violet" label="Compliant Agencies" value={formatCount(s.compliantAgencies)} caption="Bought at least one green item" />
+          <KpiTile tone="green" label="tCO₂e Avoided" value={formatCount(Math.round(s.tco2e))} caption="Estimated, year to date" />
         </KpiGrid>
       </Card>
 
-      {/* Compliance by category (drill-down) + channel coverage */}
+      {/* Green spend by year + coverage by channel */}
       <div className="grid gap-5 lg:grid-cols-5">
         <SectionCard
           className="lg:col-span-3"
-          title={drilled ? `${drilled.name}: green items` : "GPP Compliance by Item Category"}
-          description={drilled ? `${pct(drilled.compliance)} of ${pesoCompact(drilled.spend)} spend meets green criteria` : "Share of spend meeting green criteria · click a category to drill down"}
-          action={
-            drilled && (
-              <Link href={link({ category: null })} scroll={false} className="inline-flex items-center gap-1 text-sm text-[#2a78d6] hover:underline">
-                <ArrowLeft className="size-3.5" /> All categories
-              </Link>
-            )
-          }
+          icon={BarChart3}
+          title="Green Spend by Year"
+          description="With the GPP share of total procurement above each bar"
         >
-          {drilled ? (
-            <BarList items={drilled.items.map((i) => ({ label: i.name, value: i.greenSpend }))} format="peso" color="#00C49F" label="Green spend" />
-          ) : (
-            <ul className="space-y-1">
-              {s.categories.map((c) => (
-                <li key={c.code}>
-                  <Link
-                    href={link({ category: c.code })}
-                    scroll={false}
-                    className="grid grid-cols-[minmax(7rem,45%)_1fr_3rem] items-center gap-2 sm:grid-cols-[minmax(9rem,36%)_1fr_3.5rem_4.5rem] sm:gap-3 rounded-md px-2 py-1.5 text-sm hover:bg-muted/60"
-                  >
-                    <span className="truncate">{c.name}</span>
-                    <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
-                      <span className="block h-full rounded-full" style={{ width: `${(c.compliance / maxCompliance) * 100}%`, background: GREEN }} />
-                    </span>
-                    <span className="text-right font-semibold tabular-nums">{pct(c.compliance, 0)}</span>
-                    <span className="hidden text-right text-muted-foreground tabular-nums sm:block">{pesoCompact(c.greenSpend)}</span>
-                  </Link>
-                </li>
-              ))}
-            </ul>
-          )}
+          <div className="flex h-64 items-end gap-3 border-b border-gray-200 px-2 sm:gap-6 sm:px-6" role="img" aria-label="Green spend by year">
+            {s.byYear.map((y) => (
+              <div key={y.year} className="flex h-full flex-1 flex-col items-center justify-end gap-1" title={`${y.year}: ${pesoCompact(y.greenSpend)} green spend, ${pct(y.share)} of total`}>
+                <span className="text-xs font-semibold text-green-700 tabular-nums">{pct(y.share)}</span>
+                <span className="text-[11px] text-muted-foreground tabular-nums">{pesoCompact(y.greenSpend)}</span>
+                <div className="w-full max-w-16 rounded-t bg-[#16a34a]" style={{ height: `${(y.greenSpend / maxYear) * 80}%` }} />
+              </div>
+            ))}
+          </div>
+          <div className="flex gap-3 px-2 pt-1.5 sm:gap-6 sm:px-6">
+            {s.byYear.map((y) => (
+              <span key={y.year} className="flex-1 text-center text-xs text-muted-foreground">
+                {y.year}
+                {Number(y.year) === fy ? " YTD" : ""}
+              </span>
+            ))}
+          </div>
         </SectionCard>
 
-        <SectionCard className="lg:col-span-2" title="Coverage by Channel" description="Green spend and share of transactions checked for green criteria">
-          <div className="space-y-5">
-            {s.channels.map((c) => (
-              <div key={c.code}>
-                <div className="flex items-baseline justify-between gap-3">
-                  <p className="font-semibold">{c.name}</p>
-                  <p className="text-sm tabular-nums">{pesoCompact(c.greenSpend)} green</p>
+        <SectionCard
+          className="lg:col-span-2"
+          icon={PieChart}
+          title="Coverage by Channel"
+          description="Share of spend carrying the green tag at PR"
+        >
+          <ul className="space-y-4">
+            {s.coverage.map((c) => (
+              <li key={c.name} className="space-y-1.5">
+                <div className="flex justify-between text-sm">
+                  <span>{c.name}</span>
+                  <span className="font-semibold tabular-nums">{pct(c.share)}</span>
                 </div>
-                <p className="text-xs text-muted-foreground">{pct(c.greenSpend / Math.max(1, c.spend))} of {pesoCompact(c.spend)} spend</p>
-                <div className="mt-2 flex items-center gap-2">
-                  <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-                    <span className="block h-full rounded-full" style={{ width: `${c.coverage * 100}%`, background: GREEN }} />
-                  </span>
-                  <span className="w-24 text-right text-xs tabular-nums">{pct(c.coverage, 0)} covered</span>
+                <div className="h-2.5 overflow-hidden rounded-full bg-muted">
+                  <div className="h-full rounded-full bg-[#16a34a]" style={{ width: `${Math.min(1, c.share) * 100}%` }} />
                 </div>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-5 rounded-lg bg-muted/60 px-3 py-2.5 text-xs text-muted-foreground">
+            Green data also comes from documents through OCR, and from supplier tagging at registration.
+          </p>
+        </SectionCard>
+      </div>
+
+      {/* Compliance by category */}
+      <ComplianceGrid rows={s.categories.map((c) => ({ ...c, kind: kindOf[c.code] }))} />
+
+      {/* Carbon footprint + SDG alignment */}
+      <div className="grid gap-5 lg:grid-cols-2">
+        <SectionCard
+          icon={Leaf}
+          iconClassName="text-green-700"
+          title="Carbon Footprint"
+          description="09-B · tCO₂e avoided, using DENR registry, DOE and IPCC Tier 1 factors"
+        >
+          <ul className="space-y-3">
+            {carbon.map((c) => (
+              <li key={c.label} className="grid grid-cols-[minmax(0,1fr)_minmax(5rem,40%)_4rem] items-center gap-3 text-sm">
+                <span>{c.label}</span>
+                <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+                  <span className="block h-full rounded-full bg-[#16a34a]" style={{ width: `${(c.value / maxCarbon) * 100}%` }} />
+                </span>
+                <span className="text-right font-semibold tabular-nums">{formatCount(Math.round(c.value))}</span>
+              </li>
+            ))}
+          </ul>
+          <p className="mt-4 text-xs text-muted-foreground">Estimates only; categories without emission factors are left out.</p>
+        </SectionCard>
+
+        <SectionCard icon={Globe} title="SDG Alignment" description="Green spend mapped to Sustainable Development Goals">
+          <div className="grid gap-3 sm:grid-cols-2">
+            {s.sdgs.map((g) => (
+              <div key={g.code} className="flex items-center gap-3 rounded-lg border border-gray-200 p-3" title={g.basis}>
+                <span
+                  className="flex size-10 shrink-0 items-center justify-center rounded-md text-base font-bold text-white"
+                  style={{ background: g.color }}
+                >
+                  {g.code}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm leading-tight font-medium">{g.name}</span>
+                  <span className="block text-base font-semibold tabular-nums">{pesoCompact(g.spend)}</span>
+                </span>
               </div>
             ))}
           </div>
         </SectionCard>
       </div>
 
-      {/* Tagging, OCR, datasets */}
-      <div className="grid gap-5 lg:grid-cols-3">
-        <SectionCard title="Green Tagging" description="Where green data is captured">
-          <ul className="space-y-4 text-sm">
-            <li className="flex gap-3">
-              <Tag className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden />
-              <div>
-                <p className="font-medium">Green criteria tag on purchase requests</p>
-                <p className="text-muted-foreground">
-                  <span className="font-semibold text-foreground tabular-nums">{pct(s.prTaggedShare)}</span> of PRs tagged
-                </p>
-              </div>
-            </li>
-            <li className="flex gap-3">
-              <BadgeCheck className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden />
-              <div>
-                <p className="font-medium">Supplier tagging at registration</p>
-                <p className="text-muted-foreground">
-                  <span className="font-semibold text-foreground tabular-nums">{formatCount(s.taggedAtRegistration)}</span> suppliers tagged green
-                </p>
-              </div>
-            </li>
-            <li className="flex gap-3">
-              <BadgeCheck className="mt-0.5 size-4 shrink-0 text-green-700" aria-hidden />
-              <div>
-                <p className="font-medium">DENR-certified products</p>
-                <p className="text-muted-foreground">Listed separately below</p>
-              </div>
-            </li>
-          </ul>
-        </SectionCard>
-
-        <SectionCard title="OCR Green Data Extraction" description="Green specifications read from procurement documents">
-          <ol className="space-y-3">
-            {s.ocr.map((step, i) => (
-              <li key={step.label} className="flex items-center gap-3 text-sm">
-                <span className="flex size-6 shrink-0 items-center justify-center rounded-full bg-green-700 text-xs font-semibold text-white">{i + 1}</span>
-                <span className="flex-1">{step.label}</span>
-                <span className="font-semibold tabular-nums">{formatCount(step.value)}</span>
-              </li>
-            ))}
-          </ol>
-          <p className="mt-4 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <ScanText className="size-3.5" aria-hidden /> Bid documents, technical specifications and delivery receipts
-          </p>
-        </SectionCard>
-
-        <SectionCard title="Download Datasets" description={`FY ${fy}, current filters`}>
-          <DatasetDownloads data={{ categories: s.categories, energy: s.energy, denrProducts: s.denrProducts }} fiscalYear={fy} />
-        </SectionCard>
-      </div>
-
-      {/* DENR-certified products (posted separately) */}
-      <SectionCard title="DENR-Certified Products" description="Products with a valid DENR green certification" flush>
+      {/* DENR-certified products */}
+      <SectionCard
+        icon={ShieldCheck}
+        title="DENR-Certified Products"
+        description="Posted separately from self-declared green items · supplier details kept private in downloads"
+        flush
+      >
         <div className="overflow-x-auto border-t">
-          <table className="w-full min-w-150 text-sm">
-            <thead>
+          <table className="w-full min-w-170 text-sm">
+            <thead className="bg-muted/50">
               <tr className="text-left text-xs text-muted-foreground">
-                <th className="py-2 pl-4 font-medium">Product</th>
-                <th className="py-2 font-medium">Category</th>
-                <th className="py-2 font-medium">Supplier</th>
-                <th className="py-2 font-medium">Certificate</th>
-                <th className="py-2 pr-4 font-medium">Valid until</th>
+                <th className="py-2.5 pl-4 font-medium">Product</th>
+                <th className="py-2.5 font-medium">Category</th>
+                <th className="py-2.5 font-medium">Certification</th>
+                <th className="py-2.5 text-right font-medium">Purchases</th>
+                <th className="py-2.5 pr-4 text-right font-medium">Buying agencies</th>
               </tr>
             </thead>
             <tbody>
               {s.denrProducts.map((p) => (
                 <tr key={p.certificate} className="border-t">
-                  <td className="py-2 pl-4 font-medium">{p.product}</td>
-                  <td className="py-2 text-muted-foreground">{p.category}</td>
-                  <td className="py-2">{p.supplier}</td>
-                  <td className="py-2 font-mono text-xs">{p.certificate}</td>
-                  <td className="py-2 pr-4 tabular-nums">{formatAwardDate(p.validUntil)}</td>
+                  <td className="py-2.5 pl-4 font-medium">{p.product}</td>
+                  <td className="py-2.5 text-muted-foreground">{p.category}</td>
+                  <td className="py-2.5">
+                    <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold whitespace-nowrap ring-1", CERT_STYLE[p.certification])}>
+                      {p.certification}
+                    </span>
+                  </td>
+                  <td className="py-2.5 text-right font-semibold tabular-nums">{pesoCompact(p.purchases)}</td>
+                  <td className="py-2.5 pr-4 text-right tabular-nums">{formatCount(p.agencies)}</td>
                 </tr>
               ))}
             </tbody>
@@ -214,98 +220,12 @@ export default async function GreenProcurement({ searchParams }: { searchParams:
         </div>
       </SectionCard>
 
-      {/* 09-B Carbon footprint and SDG alignment */}
-      <div className="grid gap-5 lg:grid-cols-5">
-        <SectionCard className="lg:col-span-3" title="Energy-Efficient Items and Avoided Emissions" description={`${tonnes(s.tco2e)} avoided per year`} flush>
-          <div className="overflow-x-auto border-t">
-            <table className="w-full min-w-140 text-sm">
-              <thead>
-                <tr className="text-left text-xs text-muted-foreground">
-                  <th className="py-2 pl-4 font-medium">Item</th>
-                  <th className="py-2 text-right font-medium">Units</th>
-                  <th className="py-2 text-right font-medium">Energy saved</th>
-                  <th className="py-2 text-right font-medium">Avoided</th>
-                  <th className="py-2 pr-4 font-medium">SDGs</th>
-                </tr>
-              </thead>
-              <tbody>
-                {s.energy.map((e) => (
-                  <tr key={e.name} className="border-t">
-                    <td className="py-2 pl-4">
-                      <p className="font-medium">{e.name}</p>
-                      <p className="text-xs text-muted-foreground">{e.factorBasis}</p>
-                    </td>
-                    <td className="py-2 text-right tabular-nums">{formatCount(e.units)}</td>
-                    <td className="py-2 text-right tabular-nums">{e.mwhSaved === null ? "—" : `${formatCount(Math.round(e.mwhSaved))} MWh`}</td>
-                    <td className="py-2 text-right font-semibold tabular-nums">{tonnes(e.tco2e)}</td>
-                    <td className="py-2 pr-4">
-                      <div className="flex gap-1">
-                        {e.sdgs.map((g) => (
-                          <span key={g} className="rounded px-1.5 py-0.5 text-[11px] font-semibold text-white" style={{ background: s.sdgs.find((x) => x.code === g)?.color }}>
-                            {g}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-                {!s.energy.length && (
-                  <tr>
-                    <td colSpan={5} className="py-8 text-center text-muted-foreground">
-                      No energy-efficient items in this category.
-                    </td>
-                  </tr>
-                )}
-              </tbody>
-            </table>
-          </div>
-        </SectionCard>
-
-        <SectionCard className="lg:col-span-2" title="How Emissions Are Counted">
-          <ul className="space-y-3 text-sm">
-            <li>
-              <p className="font-medium">DENR registry</p>
-              <p className="text-xs text-muted-foreground">Identifies which purchased items are certified green or energy-efficient.</p>
-            </li>
-            <li>
-              <p className="font-medium">DOE grid emission factor</p>
-              <p className="text-xs text-muted-foreground">
-                Energy saved (MWh) × {GRID_FACTOR} tCO₂e per MWh <span className="italic">(placeholder value, to confirm)</span>
-              </p>
-            </li>
-            <li>
-              <p className="font-medium">IPCC Tier 1 factors</p>
-              <p className="text-xs text-muted-foreground">
-                Fuel avoided by clean vehicles: {VEHICLE_FACTOR} tCO₂e per vehicle per year <span className="italic">(placeholder value, to confirm)</span>
-              </p>
-            </li>
-          </ul>
-        </SectionCard>
-      </div>
-
-      <SectionCard title="Alignment with the UN Sustainable Development Goals">
-        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-          {s.sdgs.map((g) => (
-            <div key={g.code} className="rounded-lg p-4 text-white" style={{ background: g.color }}>
-              <p className="text-xl font-semibold">SDG {g.code}</p>
-              <p className="text-sm font-medium">{g.name}</p>
-              <dl className="mt-3 grid grid-cols-2 gap-2 text-xs">
-                <div>
-                  <dt className="opacity-80">Green spend</dt>
-                  <dd className="text-base font-semibold tabular-nums">{pesoCompact(g.spend)}</dd>
-                </div>
-                <div>
-                  <dt className="opacity-80">Avoided</dt>
-                  <dd className="text-base font-semibold tabular-nums">{g.tco2e ? formatCount(Math.round(g.tco2e)) : "—"}</dd>
-                </div>
-              </dl>
-              <p className={cn("mt-2 text-xs opacity-85")}>{g.basis}</p>
-            </div>
-          ))}
-        </div>
-      </SectionCard>
-
-      <SampleDataNote />
+      {/* Footer */}
+      <p className="px-1 text-xs text-gray-500">
+        Data as of {formatAwardDate(asOfDate(fy))} · Source: PR green tag, supplier registration, DENR registry, DOE factors ·
+        Emission factors are placeholders until confirmed with DOE / IPCC · SAMPLE DATA, not official PhilGEPS or PS-DBM
+        values.
+      </p>
     </div>
   )
 }

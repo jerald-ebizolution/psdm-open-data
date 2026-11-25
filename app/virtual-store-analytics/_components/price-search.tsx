@@ -1,191 +1,130 @@
 "use client"
 
+import { Search } from "lucide-react"
 import { useMemo, useState } from "react"
-import { Check, Search } from "lucide-react"
 
-import { formatAwardDate, formatCount } from "@/components/ocds/format"
+import { formatAwardDate } from "@/components/ocds/format"
+import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import {
   PO_STATUS_LABEL,
-  type PriceSearchData,
   type PurchaseOrder,
-  type PurchaseOrderStatus,
   type SearchItem,
+  type StockStatus,
 } from "@/lib/virtual-store-data"
 import { cn } from "@/lib/utils"
 
-const peso = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", maximumFractionDigits: 2 })
+const peso = new Intl.NumberFormat("en-PH", { style: "currency", currency: "PHP", minimumFractionDigits: 2, maximumFractionDigits: 2 })
 
-/** One colour per year, used everywhere a price is shown by year. */
-export const YEAR_COLOR: Record<number, string> = { 2024: "#1baf7a", 2025: "#2a78d6", 2026: "#c2410c" }
+const STOCK: Record<StockStatus, { label: string; className: string }> = {
+  in: { label: "In stock", className: "text-foreground" },
+  low: { label: "Low stock", className: "text-amber-700" },
+  out: { label: "Out of stock", className: "text-red-700" },
+}
 
-type Result = { kind: "item"; item: SearchItem } | { kind: "po"; po: PurchaseOrder }
+type PriceItem = SearchItem & { storePrice: number; stock: StockStatus }
 
-export function PriceSearch({ data }: { data: PriceSearchData }) {
-  const [q, setQ] = useState("")
-  const [picked, setPicked] = useState<Result | null>(null)
+/** Look up an item (name or UNSPSC code) or a PO number; compare against external benchmarks. */
+export function PriceSearch({
+  items,
+  orders,
+  initialQuery = "bond paper",
+}: {
+  items: PriceItem[]
+  orders: PurchaseOrder[]
+  initialQuery?: string
+}) {
+  const [q, setQ] = useState(initialQuery)
 
-  const matches = useMemo<Result[]>(() => {
+  const { po, rows } = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    if (!needle) return []
-    const pos = data.orders
-      .filter((po) => po.number.toLowerCase().includes(needle))
-      .slice(0, 4)
-      .map((po) => ({ kind: "po" as const, po }))
-    const items = data.items
-      .filter((i) => i.name.toLowerCase().includes(needle) || i.code.includes(needle))
-      .slice(0, 6)
-      .map((item) => ({ kind: "item" as const, item }))
-    return [...pos, ...items]
-  }, [q, data])
-
-  const result = picked ?? matches[0] ?? { kind: "item" as const, item: data.items[0] }
+    if (!needle) return { po: null, rows: items }
+    const po = orders.find((o) => o.number.toLowerCase().includes(needle)) ?? null
+    if (po) {
+      const codes = new Set(po.lines.map((l) => l.code))
+      return { po, rows: items.filter((i) => codes.has(i.code)) }
+    }
+    return { po: null, rows: items.filter((i) => i.name.toLowerCase().includes(needle) || i.code.includes(needle)) }
+  }, [q, items, orders])
 
   return (
-    <div className="space-y-4">
-      <div className="relative">
-        <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-        <Input
-          type="search"
-          value={q}
-          onChange={(e) => {
-            setQ(e.target.value)
-            setPicked(null)
-          }}
-          placeholder={`Item name, UNSPSC code or PO number (e.g. ${data.orders[0]?.number ?? "PO-…"})`}
-          aria-label="Search item or PO number"
-          className="pl-9"
-        />
+    <Card className="gap-0 py-0">
+      <div className="flex flex-wrap items-start justify-between gap-3 px-4 pt-3.5 pb-3">
+        <div className="space-y-0.5">
+          <h2 className="flex items-center text-sm font-semibold text-gray-900">
+            <Search className="mr-2 size-4 text-blue-600" aria-hidden />
+            Price Search
+          </h2>
+          <p className="pl-6 text-xs text-gray-500">Look up a PO or item; compare against external e-commerce benchmarks</p>
+        </div>
+        <div className="relative w-full sm:w-80">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+          <Input
+            type="search"
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            placeholder={`Item, UNSPSC code or PO number (e.g. ${orders[0]?.number ?? "PO-…"})`}
+            aria-label="Search item or PO number"
+            className="pl-9"
+          />
+        </div>
       </div>
 
-      {q && (
-        <ul className="flex flex-wrap gap-2">
-          {matches.map((m) => {
-            const label = m.kind === "po" ? m.po.number : m.item.name
-            const active =
-              (result.kind === "po" && m.kind === "po" && result.po.number === m.po.number) ||
-              (result.kind === "item" && m.kind === "item" && result.item.code === m.item.code)
-            return (
-              <li key={label}>
-                <button
-                  type="button"
-                  onClick={() => setPicked(m)}
-                  className={cn(
-                    "rounded-full px-3 py-1 text-xs font-medium ring-1",
-                    active ? "bg-orange-700 text-white ring-orange-700" : "ring-foreground/15 hover:bg-muted"
-                  )}
-                >
-                  {label}
-                </button>
-              </li>
-            )
-          })}
-          {!matches.length && <li className="text-sm text-muted-foreground">No item or PO matches “{q}”.</li>}
-        </ul>
+      {po && (
+        <p className="border-t bg-blue-50/60 px-4 py-2 text-xs">
+          <span className="font-semibold">{po.number}</span> · {po.agency} · {formatAwardDate(po.date)} ·{" "}
+          {PO_STATUS_LABEL[po.status]} · {peso.format(po.total)}
+        </p>
       )}
 
-      {result.kind === "item" ? <ItemResult item={result.item} /> : <PoResult po={result.po} />}
-    </div>
-  )
-}
-
-function ItemResult({ item }: { item: SearchItem }) {
-  const current = item.prices.at(-1)!
-  const diff = item.external ? current.price / item.external - 1 : null
-  const max = Math.max(...item.prices.map((p) => p.price), item.external ?? 0)
-  return (
-    <div className="rounded-lg p-4 border border-gray-200">
-      <p className="text-sm font-medium">{item.name}</p>
-      <p className="font-mono text-xs text-muted-foreground">
-        UNSPSC {item.code} · per {item.unit}
-      </p>
-      <div className="mt-3 flex flex-wrap items-end justify-between gap-3">
-        <div>
-          <p className="text-xs text-muted-foreground">Store price, {current.year}</p>
-          <p className="text-2xl font-semibold tabular-nums" style={{ color: YEAR_COLOR[current.year] }}>
-            {peso.format(current.price)}
-          </p>
-        </div>
-        {diff !== null ? (
-          <p className={cn("rounded-full px-3 py-1 text-sm font-semibold", diff <= 0 ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-800")}>
-            {Math.abs(Math.round(diff * 100))}% {diff <= 0 ? "below" : "above"} external price
-          </p>
-        ) : (
-          <p className="text-xs text-muted-foreground">No external benchmark for this item</p>
-        )}
-      </div>
-
-      <ul className="mt-4 space-y-2 text-sm">
-        {item.prices.map((p) => (
-          <li key={p.year} className="grid grid-cols-[3.5rem_1fr_6rem] items-center gap-3">
-            <span className="font-semibold" style={{ color: YEAR_COLOR[p.year] }}>
-              {p.year}
-            </span>
-            <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
-              <span className="block h-full rounded-full" style={{ width: `${(p.price / max) * 100}%`, background: YEAR_COLOR[p.year] }} />
-            </span>
-            <span className="text-right tabular-nums">{peso.format(p.price)}</span>
-          </li>
-        ))}
-        {item.external !== null && (
-          <li className="grid grid-cols-[3.5rem_1fr_6rem] items-center gap-3 border-t pt-2">
-            <span className="text-xs font-semibold text-muted-foreground">External</span>
-            <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
-              <span className="block h-full rounded-full bg-gray-400" style={{ width: `${(item.external / max) * 100}%` }} />
-            </span>
-            <span className="text-right tabular-nums">{peso.format(item.external)}</span>
-          </li>
-        )}
-      </ul>
-    </div>
-  )
-}
-
-const STEPS: PurchaseOrderStatus[] = ["ordered", "delivered", "iar", "fact"]
-
-function PoResult({ po }: { po: PurchaseOrder }) {
-  const reached = STEPS.indexOf(po.status)
-  return (
-    <div className="rounded-lg p-4 border border-gray-200">
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div>
-          <p className="font-mono text-sm font-semibold">{po.number}</p>
-          <p className="text-xs text-muted-foreground">
-            {po.agency} · {formatAwardDate(po.date)}
-          </p>
-        </div>
-        <p className="text-2xl font-semibold text-orange-700 tabular-nums">{peso.format(po.total)}</p>
-      </div>
-
-      <ol className="mt-4 grid grid-cols-4 gap-1 text-center text-[11px]">
-        {STEPS.map((s, i) => (
-          <li key={s} className="space-y-1">
-            <span
-              className={cn(
-                "mx-auto flex size-6 items-center justify-center rounded-full",
-                i <= reached ? "bg-orange-700 text-white" : "bg-muted text-muted-foreground"
-              )}
-            >
-              {i <= reached ? <Check className="size-3.5" /> : i + 1}
-            </span>
-            <span className={cn(i <= reached ? "font-semibold" : "text-muted-foreground")}>{PO_STATUS_LABEL[s]}</span>
-          </li>
-        ))}
-      </ol>
-
-      <table className="mt-4 w-full text-sm">
-        <tbody>
-          {po.lines.map((l) => (
-            <tr key={l.code} className="border-t">
-              <td className="py-1.5">{l.name}</td>
-              <td className="py-1.5 text-right text-muted-foreground tabular-nums">
-                {formatCount(l.quantity)} × {peso.format(l.unitPrice)}
-              </td>
-              <td className="py-1.5 text-right font-medium tabular-nums">{peso.format(l.quantity * l.unitPrice)}</td>
+      <div className="overflow-x-auto border-t">
+        <table className="w-full min-w-180 text-sm">
+          <thead className="bg-muted/50">
+            <tr className="text-left text-xs text-muted-foreground">
+              <th className="py-2.5 pl-4 font-medium">Item</th>
+              <th className="py-2.5 font-medium">Unit</th>
+              <th className="py-2.5 text-right font-medium">Virtual Store price</th>
+              <th className="py-2.5 text-right font-medium">External benchmark</th>
+              <th className="py-2.5 text-right font-medium">Difference</th>
+              <th className="py-2.5 pr-4 pl-6 font-medium">Stock</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
+          </thead>
+          <tbody>
+            {rows.map((i) => {
+              const diff = i.external ? i.storePrice / i.external - 1 : null
+              return (
+                <tr key={i.code} className="border-t">
+                  <td className="py-2.5 pl-4">
+                    <p className="font-medium">{i.name}</p>
+                    <p className="text-xs text-muted-foreground">UNSPSC {i.code}</p>
+                  </td>
+                  <td className="py-2.5">{i.unit}</td>
+                  <td className="py-2.5 text-right tabular-nums">{peso.format(i.storePrice)}</td>
+                  <td className="py-2.5 text-right tabular-nums">
+                    {i.external ? peso.format(i.external) : <span className="text-muted-foreground">No match</span>}
+                  </td>
+                  <td
+                    className={cn(
+                      "py-2.5 text-right font-semibold tabular-nums",
+                      diff === null ? "text-muted-foreground" : diff <= 0 ? "text-green-700" : "text-red-700"
+                    )}
+                  >
+                    {diff === null ? "—" : `${diff > 0 ? "+" : "−"}${Math.abs(diff * 100).toFixed(1)}%`}
+                  </td>
+                  <td className={cn("py-2.5 pr-4 pl-6", STOCK[i.stock].className)}>{STOCK[i.stock].label}</td>
+                </tr>
+              )
+            })}
+            {!rows.length && (
+              <tr>
+                <td colSpan={6} className="py-8 text-center text-muted-foreground">
+                  No item or PO matches “{q}”.
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+    </Card>
   )
 }

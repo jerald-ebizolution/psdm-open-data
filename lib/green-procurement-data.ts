@@ -29,9 +29,12 @@ export const CHANNELS: { code: Channel; name: string }[] = [
   { code: "ebidding", name: "e-Bidding" },
 ]
 
+export type GppKind = "goods" | "services"
+
 export type GppCategory = {
   code: string
   name: string
+  kind: GppKind
   /** Share of each channel's spend in this category */
   share: Record<Channel, number>
   /** Share of category spend meeting green criteria */
@@ -40,15 +43,19 @@ export type GppCategory = {
 }
 
 export const GPP_CATEGORIES: GppCategory[] = [
-  { code: "paper", name: "Paper and office supplies", share: { emarketplace: 0.3, ebidding: 0.03 }, green: 0.22, greenItems: ["Recycled bond paper", "Recycled-content folders", "Refillable pens"] },
-  { code: "it", name: "IT equipment", share: { emarketplace: 0.18, ebidding: 0.08 }, green: 0.14, greenItems: ["Energy-efficient laptops", "Energy-efficient monitors", "Duplex printers with low-power mode"] },
-  { code: "lighting", name: "Lighting and electrical", share: { emarketplace: 0.05, ebidding: 0.05 }, green: 0.41, greenItems: ["LED lamps", "LED streetlights", "Solar-powered lights"] },
-  { code: "cooling", name: "Air-conditioning", share: { emarketplace: 0.06, ebidding: 0.04 }, green: 0.33, greenItems: ["Inverter air conditioners"] },
-  { code: "vehicles", name: "Vehicles and fuel", share: { emarketplace: 0.04, ebidding: 0.1 }, green: 0.06, greenItems: ["Electric vehicles", "Hybrid vehicles"] },
-  { code: "cleaning", name: "Cleaning products", share: { emarketplace: 0.1, ebidding: 0.01 }, green: 0.18, greenItems: ["Biodegradable detergents", "Refill-pack cleaners"] },
-  { code: "furniture", name: "Furniture", share: { emarketplace: 0.07, ebidding: 0.04 }, green: 0.09, greenItems: ["Certified-wood furniture", "Recycled-plastic chairs"] },
-  { code: "construction", name: "Construction materials", share: { emarketplace: 0.02, ebidding: 0.55 }, green: 0.04, greenItems: ["Recycled-content aggregates", "Low-VOC paints"] },
-  { code: "food", name: "Food and catering", share: { emarketplace: 0.18, ebidding: 0.1 }, green: 0.05, greenItems: ["Plastic-free catering", "Locally sourced produce"] },
+  { code: "paper", name: "Office paper", kind: "goods", share: { emarketplace: 0.3, ebidding: 0.03 }, green: 0.18, greenItems: ["Copy paper, recycled, A4", "Recycled-content folders", "Refillable pens"] },
+  { code: "lighting", name: "Lighting (LED)", kind: "goods", share: { emarketplace: 0.05, ebidding: 0.05 }, green: 0.24, greenItems: ["LED tube, 18W", "LED streetlights", "Solar-powered lights"] },
+  { code: "cooling", name: "Air conditioners (inverter)", kind: "goods", share: { emarketplace: 0.06, ebidding: 0.04 }, green: 0.2, greenItems: ["Split-type inverter AC, 1.5HP"] },
+  { code: "it", name: "IT equipment", kind: "goods", share: { emarketplace: 0.18, ebidding: 0.08 }, green: 0.09, greenItems: ["Desktop computer, ENERGY STAR", "Energy-efficient monitors", "Energy-efficient laptops"] },
+  { code: "cleaning", name: "Cleaning products", kind: "goods", share: { emarketplace: 0.1, ebidding: 0.01 }, green: 0.11, greenItems: ["Biodegradable cleaning solution", "Refill-pack cleaners"] },
+  { code: "vehicles", name: "Vehicles", kind: "goods", share: { emarketplace: 0.04, ebidding: 0.1 }, green: 0.03, greenItems: ["Electric vehicles", "Hybrid vehicles"] },
+  { code: "furniture", name: "Furniture", kind: "goods", share: { emarketplace: 0.07, ebidding: 0.04 }, green: 0.05, greenItems: ["Certified-wood furniture", "Recycled-plastic chairs"] },
+  { code: "construction", name: "Construction materials", kind: "goods", share: { emarketplace: 0.02, ebidding: 0.55 }, green: 0.02, greenItems: ["Recycled-content aggregates", "Low-VOC paints"] },
+  { code: "catering", name: "Catering", kind: "services", share: { emarketplace: 0.08, ebidding: 0.04 }, green: 0.04, greenItems: ["Plastic-free catering", "Locally sourced produce"] },
+  { code: "janitorial", name: "Janitorial services", kind: "services", share: { emarketplace: 0.04, ebidding: 0.02 }, green: 0.06, greenItems: ["Green-certified cleaning service"] },
+  { code: "printing", name: "Printing services", kind: "services", share: { emarketplace: 0.03, ebidding: 0.02 }, green: 0.08, greenItems: ["Recycled-paper printing", "Soy-based inks"] },
+  { code: "rental", name: "Vehicle rental", kind: "services", share: { emarketplace: 0.02, ebidding: 0.01 }, green: 0.02, greenItems: ["Hybrid vehicle rental"] },
+  { code: "events", name: "Events and venues", kind: "services", share: { emarketplace: 0.01, ebidding: 0.01 }, green: 0.03, greenItems: ["Zero-waste events"] },
 ]
 
 export type GppFilter = { fiscalYear: number; region: string | null; channel: Channel | null; category: string | null }
@@ -98,12 +105,13 @@ type EnergyItem = {
 }
 
 const ENERGY_ITEMS: EnergyItem[] = [
-  { name: "LED lamps", category: "lighting", unitPrice: 180, kwhSaved: 42, sdgs: [7, 13], factorBasis: "DOE grid factor" },
+  { name: "LED tube, 18W", category: "lighting", unitPrice: 180, kwhSaved: 42, sdgs: [7, 13], factorBasis: "DOE grid factor" },
   { name: "LED streetlights", category: "lighting", unitPrice: 14500, kwhSaved: 520, sdgs: [7, 11, 13], factorBasis: "DOE grid factor" },
   { name: "Solar-powered lights", category: "lighting", unitPrice: 9800, kwhSaved: 310, sdgs: [7, 11, 13], factorBasis: "DOE grid factor" },
-  { name: "Inverter air conditioners", category: "cooling", unitPrice: 36000, kwhSaved: 640, sdgs: [7, 13], factorBasis: "DOE grid factor" },
+  { name: "Split-type inverter AC, 1.5HP", category: "cooling", unitPrice: 36000, kwhSaved: 640, sdgs: [7, 13], factorBasis: "DOE grid factor" },
   { name: "Energy-efficient monitors", category: "it", unitPrice: 7200, kwhSaved: 58, sdgs: [7, 12, 13], factorBasis: "DOE grid factor" },
   { name: "Energy-efficient laptops", category: "it", unitPrice: 41000, kwhSaved: 46, sdgs: [7, 12, 13], factorBasis: "DOE grid factor" },
+  { name: "Desktop computer, ENERGY STAR", category: "it", unitPrice: 35000, kwhSaved: 95, sdgs: [7, 12, 13], factorBasis: "DOE grid factor" },
   { name: "Electric vehicles", category: "vehicles", unitPrice: 1.9e6, kwhSaved: null, sdgs: [11, 13], factorBasis: "IPCC Tier 1 (fuel)" },
   { name: "Hybrid vehicles", category: "vehicles", unitPrice: 1.6e6, kwhSaved: null, sdgs: [11, 13], factorBasis: "IPCC Tier 1 (fuel)" },
 ]
@@ -124,9 +132,25 @@ export type CategoryRow = {
 
 export type EnergyRow = { name: string; category: string; units: number; mwhSaved: number | null; tco2e: number; sdgs: SdgCode[]; factorBasis: string }
 
-export type DenrProduct = { product: string; category: string; supplier: string; certificate: string; validUntil: string }
+export type Certification = "DENR Green Choice" | "DOE energy label" | "Energy efficiency label"
+export type DenrProduct = {
+  product: string
+  category: string
+  certification: Certification
+  purchases: number
+  agencies: number
+  /** Kept for the internal record; never shown on the page or in downloads. */
+  supplier: string
+  certificate: string
+  validUntil: string
+}
 
 export type GppSummary = {
+  /** Green spend and GPP share per year, oldest first (current year to date). */
+  byYear: { year: string; greenSpend: number; share: number }[]
+  greenSpendPriorYear: number
+  /** Share of spend carrying the green tag at PR, per channel. */
+  coverage: { name: string; share: number }[]
   totalSpend: number
   greenSpend: number
   certifiedSuppliers: number
@@ -213,6 +237,27 @@ export async function getGppSummary(f: GppFilter): Promise<GppSummary> {
     .sort((a, b) => b.tco2e - a.tco2e)
   const tco2e = energy.reduce((s, e) => s + e.tco2e, 0)
 
+  // Five-year series: the GPP share has grown steadily; spend follows total procurement.
+  const share = greenSpend / Math.max(1, totalSpend)
+  const yr = rng(`09-years-${key(f)}`)
+  const byYear = [0.47, 0.6, 0.72, 0.87, 1].map((k, i) => {
+    const year = f.fiscalYear - 4 + i
+    const yShare = share * k * (i < 4 ? between(yr, 0.97, 1.03) : 1)
+    const yTotal = totalSpend * [0.74, 0.81, 0.88, 0.94, 1][i]
+    return { year: String(year), greenSpend: yTotal * yShare, share: yShare }
+  })
+
+  // Green-tagged share per channel; the Virtual Store is the common-use part of eMarketplace.
+  const greenShareOf = (code: Channel) => {
+    const c = channels.find((x) => x.code === code)
+    return c && c.spend ? c.greenSpend / c.spend : 0
+  }
+  const coverage = [
+    { name: "eMarketplace", share: greenShareOf("emarketplace") },
+    { name: "e-Bidding", share: greenShareOf("ebidding") },
+    { name: "Virtual Store", share: greenShareOf("emarketplace") * between(r, 0.78, 0.9) },
+  ]
+
   const sdgCategories: Record<SdgCode, string[]> = {
     7: ["lighting", "cooling", "it"],
     11: ["vehicles", "construction", "lighting"],
@@ -228,21 +273,33 @@ export async function getGppSummary(f: GppFilter): Promise<GppSummary> {
   const matched = Math.round(detected * between(r, 0.62, 0.72))
 
   const pr = rng(`09-denr-${f.fiscalYear}`)
-  const denrProducts: DenrProduct[] = GPP_CATEGORIES.flatMap((cat) => cat.greenItems.map((item) => ({ item, cat })))
+  const denrProducts: DenrProduct[] = GPP_CATEGORIES.filter((cat) => cat.kind === "goods")
+    .flatMap((cat) => cat.greenItems.map((item) => ({ item, cat })))
     .filter(({ cat }) => !f.category || cat.code === f.category)
-    .slice(0, 12)
     .map(({ item, cat }, i) => ({
       product: item,
       category: cat.name,
+      certification: (cat.code === "lighting" || cat.code === "cooling"
+        ? "DOE energy label"
+        : cat.code === "it"
+          ? "Energy efficiency label"
+          : "DENR Green Choice") as Certification,
+      purchases: categories.find((c) => c.code === cat.code)?.items.find((x) => x.name === item)?.greenSpend ?? 0,
+      agencies: Math.round(between(pr, 300, 2100) * regionShare),
       supplier: SUPPLIER_NAMES[Math.floor(pr() * SUPPLIER_NAMES.length)],
       certificate: `SAMPLE-${f.fiscalYear}-${String(101 + i * 7).padStart(4, "0")}`,
       validUntil: `${f.fiscalYear + 1 + Math.floor(pr() * 2)}-${String(1 + Math.floor(pr() * 12)).padStart(2, "0")}-28`,
     }))
+    .sort((a, b) => b.purchases - a.purchases)
+    .slice(0, 8)
 
   return {
     totalSpend,
     greenSpend,
-    certifiedSuppliers: Math.round(1126 * regionShare * (f.fiscalYear >= 2026 ? 1 : 0.83)),
+    byYear,
+    greenSpendPriorYear: byYear.at(-2)?.greenSpend ?? 0,
+    coverage,
+    certifiedSuppliers: Math.round(1486 * regionShare * (f.fiscalYear >= 2026 ? 1 : 0.83)),
     taggedAtRegistration: Math.round(3480 * regionShare * (f.fiscalYear >= 2026 ? 1 : 0.8)),
     compliantAgencies,
     agencies: scopedAgencies.length,

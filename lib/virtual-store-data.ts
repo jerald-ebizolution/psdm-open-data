@@ -254,3 +254,145 @@ export async function getPriceSearchData(f: StoreFilter): Promise<PriceSearchDat
     updates,
   }
 }
+
+// ---------------------------------------------------------------------------
+// Dashboard view (no filters: present fiscal year, nationwide)
+// ---------------------------------------------------------------------------
+
+export type StockStatus = "in" | "low" | "out"
+
+export type StoreDashboard = VirtualStoreSummary & {
+  ordersPriorYear: number
+  /** Agencies that procured anything this year. */
+  activeAgencies: number
+  unmetValue: number
+  /** Purchases per month for each year (null = not yet reached). */
+  monthlyByYear: Record<string, string | number | null>[]
+  years: number[]
+  quarters: { quarter: string; fulfilled: number; outOfStock: number }[]
+  unmetItems: { code: string; name: string; orders: number }[]
+  utilizationByRegion: { code: string; rate: number }[]
+  utilizationByType: { label: string; rate: number }[]
+  priceItems: (SearchItem & { storePrice: number; stock: StockStatus })[]
+  purchaseOrders: PurchaseOrder[]
+  agencyOrders: {
+    id: string
+    name: string
+    deliveryOrders: number
+    purchases: number
+    outOfStock: number
+    latestIar: { signed: boolean; date: string }
+  }[]
+}
+
+export async function getStoreDashboard(fiscalYear: number): Promise<StoreDashboard> {
+  const f: StoreFilter = { fiscalYear, region: null, item: null }
+  const r = rng(`06-dash-${fiscalYear}`)
+  const years = PRICE_YEARS.filter((y) => y <= fiscalYear)
+  const [summary, search, register, prior, ...registers] = await Promise.all([
+    getStoreSummary(f),
+    getPriceSearchData(f),
+    getAgencyRegister(fiscalYear),
+    getAgencyRegister(fiscalYear - 1),
+    ...years.map((y) => getAgencyRegister(y)),
+  ])
+  const seasonal = [0.06, 0.07, 0.1, 0.09, 0.08, 0.09, 0.1, 0.09, 0.08, 0.09, 0.08, 0.07]
+  const storePurchases = (list: typeof register) =>
+    list.filter((a) => a.centralized).reduce((s, a) => s + a.actualOrders * STORE_SHARE, 0)
+
+  // Monthly purchases per year (each year's months follow the seasonal pattern).
+  const perYear = years.map((y, i) => {
+    const months = monthsCovered(y)
+    const wsum = seasonal.slice(0, months).reduce((a, b) => a + b, 0)
+    const total = storePurchases(registers[i])
+    const yr = rng(`06-month-${y}`)
+    return MONTHS.map((_, m) => (m < months ? Math.round(((total * seasonal[m]) / wsum) * between(yr, 0.92, 1.08)) : null))
+  })
+  const monthlyByYear = MONTHS.map((month, m) => ({
+    month,
+    ...Object.fromEntries(years.map((y, i) => [String(y), perYear[i][m]])),
+  }))
+
+  // Quarters: share of delivery orders fulfilled vs. out of stock.
+  const quarters = [0, 1, 2, 3]
+    .map((q) => {
+      const rows = summary.deliveryOrders.slice(q * 3, q * 3 + 3).filter((d) => d.ordered !== null)
+      const outOfStock = rows.reduce((s, d) => s + (d.outOfStock ?? 0), 0)
+      const fulfilled = rows.reduce((s, d) => s + (d.fulfilled ?? 0), 0)
+      return { quarter: `Q${q + 1}`, fulfilled, outOfStock }
+    })
+    .filter((q) => q.fulfilled + q.outOfStock > 0)
+
+  const unmetValue = summary.unmet.reduce((s, u) => s + u.value, 0)
+  const unmetItems = summary.unmet.slice(0, 3).map((u) => ({
+    code: u.code,
+    name: u.name,
+    orders: Math.round((summary.outOfStockOrders * u.value) / Math.max(1, unmetValue)),
+  }))
+
+  const centralized = register.filter((a) => a.centralized)
+  const rate = (list: typeof register) => {
+    const planned = list.reduce((s, a) => s + a.plannedOrders, 0)
+    return planned ? list.reduce((s, a) => s + a.actualOrders * STORE_SHARE, 0) / planned : 0
+  }
+  const utilizationByRegion = Object.keys(REGION_WEIGHTS)
+    .map((code) => ({ code, list: centralized.filter((a) => a.region === code) }))
+    .filter((x) => x.list.length)
+    .map((x) => ({ code: x.code, rate: rate(x.list), weight: x.list.length }))
+    .sort((a, b) => b.weight - a.weight)
+    .map(({ code, rate: rt }) => ({ code, rate: rt }))
+  const typeLabels: Record<string, string> = { nga: "NGA", lgu: "LGU", gocc: "GOCC", suc: "SUC", lwd: "Water District" }
+  const utilizationByType = Object.entries(typeLabels)
+    .map(([code, label]) => ({ label, list: centralized.filter((a) => a.type === code) }))
+    .filter((x) => x.list.length)
+    .map((x) => ({ label: x.label, rate: rate(x.list) }))
+    .sort((a, b) => b.rate - a.rate)
+
+  const priceItems = search.items.map((i) => {
+    const sr = rng(`06-stock-${i.code}-${fiscalYear}`)
+    const x = sr()
+    return {
+      ...i,
+      storePrice: priceIn(CATALOGUE.find((c) => c.code === i.code)!, fiscalYear),
+      stock: (x < 0.72 ? "in" : x < 0.88 ? "low" : "out") as StockStatus,
+    }
+  })
+
+  const asOf = Date.parse(`${asOfDate(fiscalYear)}T00:00:00Z`)
+  const agencyOrders = centralized
+    .filter((a) => a.actualOrders > 0)
+    .sort((a, b) => b.actualOrders - a.actualOrders)
+    .slice(0, 8)
+    .map((a) => {
+      const ar = rng(`06-agency-${a.id}-${fiscalYear}`)
+      const purchases = a.actualOrders * STORE_SHARE
+      const deliveryOrders = Math.round(purchases / (AVG_ADO_VALUE * between(ar, 0.8, 1.2)))
+      return {
+        id: a.id,
+        name: a.name,
+        deliveryOrders,
+        purchases,
+        outOfStock: Math.round(deliveryOrders * between(ar, 0.01, 0.06)),
+        latestIar: {
+          signed: ar() < 0.65,
+          date: new Date(asOf - Math.floor(between(ar, 0, 21)) * 86_400_000).toISOString().slice(0, 10),
+        },
+      }
+    })
+
+  return {
+    ...summary,
+    ordersPriorYear: Math.round(storePurchases(prior) / AVG_ADO_VALUE / between(r, 0.98, 1.04)),
+    activeAgencies: register.filter((a) => a.procurements > 0).length,
+    unmetValue,
+    monthlyByYear,
+    years,
+    quarters,
+    unmetItems,
+    utilizationByRegion,
+    utilizationByType,
+    priceItems,
+    purchaseOrders: search.orders,
+    agencyOrders,
+  }
+}

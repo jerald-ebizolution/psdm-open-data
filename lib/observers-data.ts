@@ -14,7 +14,7 @@
  * are placeholders until the FSD defines them.
  */
 
-import { between, MONTHS, monthsCovered, pickRandom, REGION_WEIGHTS, rng } from "@/lib/analytics-mock"
+import { asOfDate, between, MONTHS, monthsCovered, pickRandom, REGION_WEIGHTS, rng } from "@/lib/analytics-mock"
 import { getAgencyRegister, type AgencyRecord } from "@/lib/government-agency-data"
 import { MOCK_AWARDEES, MOCK_PROJECTS } from "@/lib/ocds-mock"
 import { getProcurementModes, type OcdsProcurementMode } from "@/lib/ocds-procurement-modes"
@@ -255,6 +255,8 @@ export type FlagCase = {
   impact: number
   severity: Severity
   status: FlagStatus
+  /** PhilGEPS bid notice reference number. */
+  ref: string
   source: { label: string; url: string; external: boolean }
 }
 
@@ -318,6 +320,7 @@ async function allCases(fy: number, modes: OcdsProcurementMode[]): Promise<FlagC
         impact,
         severity: severityOf(likelihood, impact),
         status: partial ? status : status === "unverified" ? "verified" : status,
+        ref,
         source: def.href
           ? { label: `${def.code} list`, url: `${def.href(fy)}&q=${ref}`, external: false }
           : { label: `Bid notice ${ref}`, url: noticeUrl(ref), external: true },
@@ -591,5 +594,212 @@ export async function getAwardConcentration(f: ObserversFilter): Promise<Concent
   return {
     concentratedShare: rows.filter((x) => x.share > 0.5).length / Math.max(1, rows.length),
     top: rows.sort((a, b) => b.share - a.share).slice(0, 6),
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Procurement Red Flag Tracker (page view)
+// ---------------------------------------------------------------------------
+
+/** Advisory risk band from the 0–100 risk score. */
+export type RiskLevel = "low" | "medium" | "high"
+export const RISK_LEVELS: { code: RiskLevel; name: string; range: string }[] = [
+  { code: "low", name: "Low", range: "0–39" },
+  { code: "medium", name: "Medium", range: "40–69" },
+  { code: "high", name: "High", range: "70–100" },
+]
+const levelOf = (score: number): RiskLevel => (score >= 70 ? "high" : score >= 40 ? "medium" : "low")
+
+/** Review workflow stage shown on the tracker. */
+export type FlagStage = "verification" | "investigation" | "cleared" | "referred"
+export const FLAG_STAGES: { code: FlagStage; name: string }[] = [
+  { code: "verification", name: "For Verification" },
+  { code: "investigation", name: "Under Investigation" },
+  { code: "cleared", name: "Cleared" },
+  { code: "referred", name: "Referred" },
+]
+
+export type TrackerRow = {
+  id: string
+  flag: string
+  flagName: string
+  /** One-line reason, e.g. "Award at 99.2% of ABC". */
+  detail: string
+  ref: string
+  agency: string
+  mode: string
+  riskScore: number
+  level: RiskLevel
+  stage: FlagStage
+  referredTo: "GPPB" | "PCC" | null
+  detectedOn: string
+  source: { url: string; external: boolean }
+}
+
+export type RedFlagTracker = {
+  kpis: {
+    open: number
+    openThisWeek: number
+    high: number
+    investigating: number
+    investigationMedianAgeDays: number
+    cleared: number
+    referred: number
+    referredTo: { GPPB: number; PCC: number }
+  }
+  /** Open flags by type (rows) and risk level (columns). */
+  matrix: { code: string; name: string; counts: Record<RiskLevel, number> }[]
+  ocds: { code: string; name: string; threshold: string; count: number; href: string }[]
+  rows: TrackerRow[]
+  stageCounts: Record<FlagStage | "all", number>
+}
+
+const SHORT_NAME: Record<string, string> = {
+  SB: "Single bidder",
+  FB: "Repeated failed biddings",
+  NC: "No contract posted",
+  NA: "Near-ABC award (≥95%)",
+  BS: "Bid splitting",
+  TM: "Threshold manipulation",
+  PD: "Price disparity",
+  R003: "Submission period too short",
+  R059: "Large gap: award value vs. final contract",
+  R060: "Long time between award and contract signing",
+  R061: "Decision period extremely short",
+  R062: "Decision period extremely long",
+}
+
+const OCDS_THRESHOLD: Record<string, string> = {
+  R003: "Below the minimum days set for the modality",
+  R059: "Difference above the configured percentage",
+  R060: "Days above the configured maximum",
+  R061: "Below the lower bound for the modality",
+  R062: "Above the upper bound for the modality",
+}
+
+const daysBetweenIso = (a: string, b: string) => Math.round((Date.parse(b) - Date.parse(a)) / 86_400_000)
+
+function detailFor(c: FlagCase, r: () => number, modeName: string): string {
+  const n = (lo: number, hi: number) => Math.round(between(r, lo, hi))
+  switch (c.flag) {
+    case "SB": {
+      const k = n(1, 4)
+      return k === 1 ? "Only bid received for the lot" : `${k}${k === 2 ? "nd" : k === 3 ? "rd" : "th"} consecutive single-bid lot`
+    }
+    case "FB": return `${n(2, 4)} failed biddings for the same project`
+    case "NC": return `Award without contract record after ${n(31, 120)} days`
+    case "NA": return `Award at ${between(r, 95, 99.9).toFixed(1)}% of ABC`
+    case "BS": return `${n(2, 6)} POs under threshold in 30 days`
+    case "TM": return `ABC ${between(r, 0.5, 5).toFixed(1)}% below the mode threshold`
+    case "PD": return `Unit price ${n(51, 180)}% above the median`
+    case "R003": {
+      const min = MINIMUM_DAYS[modeName] ?? 7
+      return `${Math.max(1, min - n(1, 3))} days vs. ${min}-day minimum`
+    }
+    case "R059": return `Contract ${n(5, 40)}% above the award value`
+    case "R060": return `${n(15, 90)} days after award`
+    case "R061": return `Decided ${n(0, 2)} days after bid closing`
+    case "R062": return `Decided ${n(181, 320)} days after bid closing`
+    default: return ""
+  }
+}
+
+export async function getRedFlagTracker(
+  fiscalYear: number,
+  view: { flag: string | null; level: RiskLevel | null; stage: FlagStage | null }
+): Promise<RedFlagTracker> {
+  const modes = await getProcurementModes()
+  const modeName = Object.fromEntries(modes.map((m) => [m.code, m.name]))
+  const [{ defs, counts }, cases] = await Promise.all([flagSetup(fiscalYear), allCases(fiscalYear, modes)])
+  const asOf = asOfDate(fiscalYear)
+
+  const all: TrackerRow[] = cases.map((c) => {
+    const r = rng(`tracker-${c.id}`)
+    // Score 0–100 from likelihood × impact (1–16), with some spread.
+    const base = (((c.likelihood + 1) * (c.impact + 1) - 1) / 15) * 88
+    const riskScore = Math.max(3, Math.min(99, Math.round(base + between(r, 0, 14))))
+    const x = r()
+    const stage: FlagStage =
+      c.status === "unverified" || c.status === "verifying"
+        ? "verification"
+        : c.status === "investigating"
+          ? "investigation"
+          : c.status === "verified" && x < 0.04
+            ? "referred"
+            : "cleared"
+    return {
+      id: c.id,
+      flag: c.flag,
+      flagName: SHORT_NAME[c.flag] ?? c.flag,
+      detail: detailFor(c, r, modeName[c.mode] ?? c.mode),
+      ref: c.ref,
+      agency: c.agency,
+      mode: modeName[c.mode] ?? c.mode,
+      riskScore,
+      level: levelOf(riskScore),
+      stage,
+      referredTo: stage === "referred" ? (r() < 0.6 ? "GPPB" : "PCC") : null,
+      detectedOn: c.detectedOn,
+      source: { url: c.source.url, external: c.source.external },
+    }
+  })
+
+  const open = all.filter((c) => c.stage === "verification" || c.stage === "investigation")
+  const investigating = all.filter((c) => c.stage === "investigation")
+  const ages = investigating.map((c) => daysBetweenIso(c.detectedOn, asOf)).sort((a, b) => a - b)
+  const referred = all.filter((c) => c.stage === "referred")
+
+  // Matrix: open flags for every type except the OCDS flags listed beside it (R003 stays, as in the design).
+  const matrixCodes = defs.filter((d) => d.group === "operational" || d.code === "R003").map((d) => d.code)
+  const matrix = matrixCodes
+    .map((code) => {
+      const mine = open.filter((c) => c.flag === code)
+      return {
+        code,
+        name: SHORT_NAME[code] ?? code,
+        counts: {
+          low: mine.filter((c) => c.level === "low").length,
+          medium: mine.filter((c) => c.level === "medium").length,
+          high: mine.filter((c) => c.level === "high").length,
+        },
+      }
+    })
+    .sort((a, b) => b.counts.low + b.counts.medium + b.counts.high - (a.counts.low + a.counts.medium + a.counts.high))
+
+  // List: matrix cell (flag × level) and stage tab narrow it; newest first.
+  const inCell = all.filter((c) => (!view.flag || c.flag === view.flag) && (!view.level || c.level === view.level))
+  const rows = inCell
+    .filter((c) => !view.stage || c.stage === view.stage)
+    .sort((a, b) => b.riskScore - a.riskScore || b.detectedOn.localeCompare(a.detectedOn))
+
+  return {
+    kpis: {
+      open: open.length,
+      openThisWeek: open.filter((c) => daysBetweenIso(c.detectedOn, asOf) < 7).length,
+      high: open.filter((c) => c.level === "high").length,
+      investigating: investigating.length,
+      investigationMedianAgeDays: ages.length ? ages[Math.floor(ages.length / 2)] : 0,
+      cleared: all.filter((c) => c.stage === "cleared").length,
+      referred: referred.length,
+      referredTo: {
+        GPPB: referred.filter((c) => c.referredTo === "GPPB").length,
+        PCC: referred.filter((c) => c.referredTo === "PCC").length,
+      },
+    },
+    matrix,
+    ocds: defs
+      .filter((d) => d.group === "ocds" && d.href)
+      .map((d) => ({
+        code: d.code,
+        name: SHORT_NAME[d.code] ?? d.name,
+        threshold: OCDS_THRESHOLD[d.code] ?? d.threshold,
+        count: counts[d.code] ?? 0,
+        href: d.href!(fiscalYear),
+      })),
+    rows,
+    stageCounts: {
+      all: inCell.length,
+      ...(Object.fromEntries(FLAG_STAGES.map((st) => [st.code, inCell.filter((c) => c.stage === st.code).length])) as Record<FlagStage, number>),
+    },
   }
 }

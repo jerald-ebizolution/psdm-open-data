@@ -1,20 +1,13 @@
 "use client"
 
-import { useEffect, useRef, useState, useTransition } from "react"
+import { useTransition } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
-import { AlertTriangle, ChevronLeft, ChevronRight, Search } from "lucide-react"
+import { ChevronLeft, ChevronRight } from "lucide-react"
 
 import { formatCount } from "@/components/ocds/format"
 import { Button } from "@/components/ui/button"
-import { Input } from "@/components/ui/input"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
-import {
-  AGENCY_TYPE_SHORT,
-  AGENCY_VIEWS,
-  type AgencyPage,
-  type AgencyView,
-  type SubmissionStatus,
-} from "@/lib/government-agency-data"
+import { AGENCY_TYPE_SHORT, APP_STATUS_TABS, type AgencyPage, type AgencyView, type SubmissionStatus } from "@/lib/government-agency-data"
 import { cn } from "@/lib/utils"
 
 const peso = new Intl.NumberFormat("en-PH", {
@@ -24,37 +17,17 @@ const peso = new Intl.NumberFormat("en-PH", {
   maximumFractionDigits: 1,
 })
 
-const STATUS: Record<SubmissionStatus, { label: string; className: string }> = {
-  "on-time": { label: "On time", className: "bg-emerald-50 text-emerald-700" },
-  late: { label: "Late", className: "bg-amber-50 text-amber-800" },
-  missing: { label: "Not submitted", className: "bg-red-50 text-red-700" },
-  "n/a": { label: "Not required", className: "bg-muted text-muted-foreground" },
-  "not-due": { label: "Not yet due", className: "bg-muted text-muted-foreground" },
+const APP_STATUS: Partial<Record<SubmissionStatus, { label: string; className: string }>> = {
+  "on-time": { label: "Submitted", className: "bg-emerald-50 text-emerald-700 ring-emerald-200" },
+  late: { label: "Late", className: "bg-orange-50 text-orange-700 ring-orange-200" },
+  missing: { label: "Not submitted", className: "bg-red-50 text-red-700 ring-red-200" },
 }
 
-function Status({ status }: { status: SubmissionStatus }) {
-  const s = STATUS[status]
-  return <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap", s.className)}>{s.label}</span>
-}
-
-export function AgencyTable({
-  data,
-  view,
-  q,
-  viewCounts,
-  regionNames,
-}: {
-  data: AgencyPage
-  view: AgencyView
-  q: string
-  viewCounts: Record<AgencyView, number>
-  regionNames: Record<string, string>
-}) {
+function useSetParams() {
   const router = useRouter()
   const pathname = usePathname()
   const searchParams = useSearchParams()
   const [isPending, startTransition] = useTransition()
-
   const setParams = (changes: Record<string, string | null>) => {
     const params = new URLSearchParams(searchParams.toString())
     for (const [k, v] of Object.entries(changes)) {
@@ -62,123 +35,89 @@ export function AgencyTable({
       else params.delete(k)
     }
     if (!("page" in changes)) params.delete("page")
-    startTransition(() => router.push(`${pathname}?${params}`, { scroll: false }))
+    const qs = params.toString()
+    startTransition(() => router.push(qs ? `${pathname}?${qs}` : pathname, { scroll: false }))
   }
+  return { setParams, isPending }
+}
 
-  const [text, setText] = useState(q)
-  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
-  useEffect(() => () => clearTimeout(timer.current), [])
+/** Segmented control: All · Submitted · Late · Not submitted. */
+export function StatusTabs({ view, counts }: { view: AgencyView; counts: Record<AgencyView, number> }) {
+  const { setParams, isPending } = useSetParams()
+  return (
+    <div role="tablist" aria-label="APP status" className={cn("flex flex-wrap rounded-lg bg-muted p-1", isPending && "opacity-70")}>
+      {APP_STATUS_TABS.map((t) => {
+        const active = t.view === view
+        return (
+          <button
+            key={t.view}
+            type="button"
+            role="tab"
+            aria-selected={active}
+            title={`${formatCount(counts[t.view])} agencies`}
+            onClick={() => setParams({ view: t.view === "all" ? null : t.view })}
+            className={cn(
+              "rounded-md px-3 py-1 text-sm transition-colors",
+              active ? "bg-white font-semibold text-[#313D85] shadow-sm" : "text-muted-foreground hover:text-foreground"
+            )}
+          >
+            {t.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
 
+export function AgencyTable({ data }: { data: AgencyPage }) {
+  const { setParams, isPending } = useSetParams()
   const { rows, total, page, pageSize } = data
   const pageCount = Math.max(1, Math.ceil(total / pageSize))
   const from = total ? (page - 1) * pageSize + 1 : 0
 
   return (
     <div className={cn("transition-opacity", isPending && "opacity-60")}>
-      {/* Views */}
-      <div className="flex flex-wrap gap-2 px-4 pb-4">
-        {AGENCY_VIEWS.map((v) => {
-          const active = v.code === view
-          return (
-            <button
-              key={v.code}
-              type="button"
-              aria-pressed={active}
-              onClick={() => setParams({ view: v.code === "all" ? null : v.code })}
-              className={cn(
-                "inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-sm font-medium ring-1 transition-colors",
-                active ? "bg-[#313D85] text-white ring-[#313D85]" : "bg-white text-foreground ring-foreground/15 hover:bg-muted"
-              )}
-            >
-              {v.name}
-              <span className={cn("tabular-nums", active ? "text-white/75" : "text-muted-foreground")}>
-                {formatCount(viewCounts[v.code])}
-              </span>
-            </button>
-          )
-        })}
-      </div>
-
-      <div className="border-t px-4 py-3">
-        <div className="relative w-full max-w-sm">
-          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input
-            type="search"
-            value={text}
-            placeholder="Search agency"
-            aria-label="Search agency"
-            className="pl-9"
-            onChange={(e) => {
-              const next = e.target.value
-              setText(next)
-              clearTimeout(timer.current)
-              timer.current = setTimeout(() => setParams({ q: next.trim() || null }), 350)
-            }}
-          />
-        </div>
-      </div>
-
       <div className="overflow-x-auto border-t">
         <Table>
-          <TableHeader>
+          <TableHeader className="bg-muted/50">
             <TableRow>
               <TableHead className="pl-4">Agency</TableHead>
+              <TableHead>Type</TableHead>
+              <TableHead className="text-right">APP budget</TableHead>
+              <TableHead className="text-right">APP-CSE</TableHead>
               <TableHead>Buyer</TableHead>
-              <TableHead>APP</TableHead>
-              <TableHead>APP-CSE</TableHead>
-              <TableHead className="text-right">Total budget</TableHead>
-              <TableHead className="w-44">Orders vs. plan</TableHead>
-              <TableHead className="pr-4 text-right">Procurements</TableHead>
+              <TableHead>APP status</TableHead>
+              <TableHead className="pr-4 text-right">Procurement started</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((a) => {
-              const execution = a.plannedOrders ? a.actualOrders / a.plannedOrders : null
-              const idle = a.app !== "missing" && a.procurements === 0
+              const hasApp = a.app !== "missing"
+              const idle = hasApp && a.procurements === 0
+              const status = APP_STATUS[a.app]
               return (
-                <TableRow key={a.id}>
-                  <TableCell className="max-w-80 pl-4 whitespace-normal">
-                    <p className="font-medium">{a.name}</p>
-                    <p className="text-xs text-muted-foreground">
-                      {AGENCY_TYPE_SHORT[a.type]} · {regionNames[a.region] ?? a.region}
-                    </p>
+                <TableRow key={a.id} className={cn(idle && "bg-amber-50/70 hover:bg-amber-50")}>
+                  <TableCell className="max-w-80 pl-4 font-medium whitespace-normal">{a.name}</TableCell>
+                  <TableCell>{AGENCY_TYPE_SHORT[a.type]}</TableCell>
+                  <TableCell className="text-right tabular-nums">{hasApp ? peso.format(a.budget) : "—"}</TableCell>
+                  <TableCell className="text-right tabular-nums">
+                    {a.plannedOrders ? peso.format(a.plannedOrders) : "—"}
                   </TableCell>
+                  <TableCell>{a.centralized ? "Centralized" : "Decentralized"}</TableCell>
                   <TableCell>
-                    <span
-                      className={cn(
-                        "rounded-full px-2 py-0.5 text-xs font-semibold",
-                        a.centralized ? "bg-teal-50 text-teal-800" : "bg-muted text-muted-foreground"
-                      )}
-                    >
-                      {a.centralized ? "Centralized" : "Decentralized"}
-                    </span>
-                  </TableCell>
-                  <TableCell>
-                    <Status status={a.app} />
-                  </TableCell>
-                  <TableCell>
-                    <Status status={a.appCse} />
-                  </TableCell>
-                  <TableCell className="text-right font-medium tabular-nums">{a.budget ? peso.format(a.budget) : "—"}</TableCell>
-                  <TableCell>
-                    {execution === null ? (
-                      <span className="text-xs text-muted-foreground">No APP-CSE</span>
-                    ) : (
-                      <div className="flex items-center gap-2" title={`${peso.format(a.actualOrders)} of ${peso.format(a.plannedOrders)}`}>
-                        <span className="h-2 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>
-                          <span className="block h-full rounded-full bg-[#0f766e]" style={{ width: `${Math.min(1, execution) * 100}%` }} />
-                        </span>
-                        <span className="w-10 text-right text-xs tabular-nums">{Math.round(execution * 100)}%</span>
-                      </div>
+                    {status && (
+                      <span className={cn("rounded-full px-2 py-0.5 text-xs font-semibold whitespace-nowrap ring-1", status.className)}>
+                        {status.label}
+                      </span>
                     )}
                   </TableCell>
-                  <TableCell className="pr-4 text-right tabular-nums">
-                    {idle ? (
-                      <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900">
-                        <AlertTriangle className="size-3" aria-hidden /> None
-                      </span>
+                  <TableCell className="pr-4 text-right">
+                    {!hasApp ? (
+                      <span className="text-muted-foreground">—</span>
+                    ) : idle ? (
+                      <span className="font-semibold text-amber-800">No</span>
                     ) : (
-                      formatCount(a.procurements)
+                      "Yes"
                     )}
                   </TableCell>
                 </TableRow>
@@ -187,7 +126,7 @@ export function AgencyTable({
             {!rows.length && (
               <TableRow>
                 <TableCell colSpan={7} className="py-10 text-center text-muted-foreground">
-                  No agencies match the selected filters.
+                  No agencies in this view.
                 </TableCell>
               </TableRow>
             )}

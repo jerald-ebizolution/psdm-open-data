@@ -21,14 +21,16 @@ import { getAgencyRegister } from "@/lib/government-agency-data"
 // Sources and filters
 // ---------------------------------------------------------------------------
 
-export type SourceCode = "sec" | "dti" | "bir" | "pcab" | "csc"
+export type SourceCode = "sec" | "dti" | "bir" | "pcab" | "csc" | "saln"
+export type SourceStatus = "connected" | "pending" | "deferred"
 
-export const BO_SOURCES: { code: SourceCode; name: string; covers: string; status: "connected" | "coordination" }[] = [
-  { code: "sec", name: "SEC GIS", covers: "Corporations and partnerships: stockholders and directors", status: "coordination" },
-  { code: "dti", name: "DTI", covers: "Sole proprietorships: registered owner", status: "coordination" },
-  { code: "bir", name: "BIR", covers: "Taxpayer registration and filings", status: "coordination" },
-  { code: "pcab", name: "PCAB", covers: "Contractor licences and authorized officers", status: "coordination" },
-  { code: "csc", name: "CSC PDS", covers: "Officials' family background for conflict-of-interest checks", status: "connected" },
+export const BO_SOURCES: { code: SourceCode; name: string; covers: string; status: SourceStatus }[] = [
+  { code: "sec", name: "SEC (GIS)", covers: "Corporate owners and directors", status: "connected" },
+  { code: "dti", name: "DTI", covers: "Sole proprietorships", status: "connected" },
+  { code: "bir", name: "BIR", covers: "Tax registration", status: "pending" },
+  { code: "pcab", name: "PCAB", covers: "Contractor licences", status: "connected" },
+  { code: "csc", name: "CSC PDS", covers: "Officials and relatives", status: "pending" },
+  { code: "saln", name: "SALN", covers: "Officials' interests", status: "deferred" },
 ]
 
 export type BoFlag = "coi" | "shell" | "linked"
@@ -59,13 +61,24 @@ export function parseBoFilter(params: Params, fiscalYear: number, regionCodes: s
 // Entities
 // ---------------------------------------------------------------------------
 
-export type Relationship = "Self" | "Spouse" | "Parent" | "Child" | "Sibling" | "In-law"
+export type Relationship = "Self" | "Spouse" | "Parent" | "Child" | "Sibling" | "In-law" | "Same name"
 export type CoiStatus = "review" | "cleared" | "referred"
 
 export const COI_STATUS: Record<CoiStatus, string> = {
-  review: "For review",
+  review: "For Verification",
   cleared: "Cleared",
-  referred: "Referred",
+  referred: "Under Investigation",
+}
+
+/** How a relationship reads in the screening table. */
+export const RELATIONSHIP_LABEL: Record<Relationship, string> = {
+  Self: "Same person",
+  Spouse: "Spouse",
+  Parent: "Parent",
+  Child: "Child",
+  Sibling: "Sibling",
+  "In-law": "In-law",
+  "Same name": "Same name, different person",
 }
 
 export type Person = { id: string; initials: string }
@@ -74,7 +87,7 @@ export type BoOwner = Person & {
   role: "Owner" | "Director" | "Owner and director"
   share: number | null
   /** Other companies this person owns or directs. */
-  otherCompanies: { name: string; share: number | null }[]
+  otherCompanies: { name: string; share: number | null; blacklisted?: boolean }[]
 }
 
 export type CoiMatch = {
@@ -89,11 +102,11 @@ export type CoiMatch = {
 }
 
 export type ShellIndicator =
-  | "Shared address with many companies"
-  | "No PCAB licence for works contracts"
-  | "No BIR filings in the last 2 years"
-  | "Incorporated shortly before first bid"
-  | "Nominee or common directors"
+  | "Registered under 6 months before first award"
+  | "No employees or tax filings declared"
+  | "Shares an address with 3+ suppliers"
+  | "Same owner as a blacklisted supplier"
+  | "Nominee-style ownership pattern"
 
 export type BoEntity = {
   id: string
@@ -112,16 +125,17 @@ const SUFFIXES = ["Trading", "Enterprises", "Construction", "Builders", "Supply"
 const LETTERS = "ABCDEFGHJLMNPRSTV"
 const POSITIONS = ["Mayor", "Vice Mayor", "Municipal Councilor", "Provincial Board Member", "Barangay Captain", "Regional Director", "Division Chief", "BAC Member", "Head of Procuring Entity", "Budget Officer"]
 const RELATIONS: Relationship[] = ["Spouse", "Parent", "Child", "Sibling", "In-law", "Self"]
-const SHELL: ShellIndicator[] = [
-  "Shared address with many companies",
-  "No PCAB licence for works contracts",
-  "No BIR filings in the last 2 years",
-  "Incorporated shortly before first bid",
-  "Nominee or common directors",
+export const SHELL_INDICATORS: ShellIndicator[] = [
+  "Registered under 6 months before first award",
+  "No employees or tax filings declared",
+  "Shares an address with 3+ suppliers",
+  "Same owner as a blacklisted supplier",
+  "Nominee-style ownership pattern",
 ]
+const SHELL = SHELL_INDICATORS
 
 const initials = (r: () => number) =>
-  `${pickRandom(r, [...LETTERS])}. ${pickRandom(r, [...LETTERS])}. ${pickRandom(r, [...LETTERS])}.`
+  `${pickRandom(r, [...LETTERS])}*** ${pickRandom(r, [...LETTERS])}*** ${pickRandom(r, [...LETTERS])}***`
 
 const entityCache = new Map<number, BoEntity[]>()
 
@@ -171,7 +185,7 @@ async function allEntities(fy: number): Promise<BoEntity[]> {
                   position: pickRandom(r, POSITIONS),
                   agency: agency.name,
                 },
-                relationship,
+                relationship: x >= 0.55 && x < 0.85 && r() < 0.4 ? ("Same name" as Relationship) : relationship,
                 awards: 1 + Math.floor(r() * 9),
                 awardValue: Math.round(between(r, 0.4, 1) ** 2 * 4.8e7 + 3e5),
                 status: (x < 0.55 ? "review" : x < 0.85 ? "cleared" : "referred") as CoiStatus,
@@ -195,12 +209,20 @@ async function allEntities(fy: number): Promise<BoEntity[]> {
     }
   })
 
+  // A few companies are on the blacklist (GPPB); owners of those raise a flag.
+  const blr = rng("08-blacklisted")
+  const BLACKLISTED = new Set(companyNames.filter(() => blr() < 0.12))
+
   // Fill in each owner's other companies (internal set + a few outside the sample).
   for (const e of entities) {
     for (const o of e.owners) {
       const others = (holdings.get(o.id) ?? []).filter((n) => n !== e.name)
       const outside = r() < 0.15 ? [companyNames[48 + Math.floor(r() * 22)]] : []
-      o.otherCompanies = [...new Set([...others, ...outside])].map((name) => ({ name, share: r() < 0.7 ? Math.round(between(r, 10, 80)) : null }))
+      o.otherCompanies = [...new Set([...others, ...outside])].map((name) => ({
+        name,
+        share: r() < 0.7 ? Math.round(between(r, 10, 80)) : null,
+        blacklisted: BLACKLISTED.has(name),
+      }))
     }
   }
   entityCache.set(fy, entities)
@@ -225,8 +247,8 @@ export async function getBoEntities(f: BoFilter): Promise<BoEntity[]> {
 // ---------------------------------------------------------------------------
 
 const NATIONAL: Record<number, { profiled: number; verified: number; linked: number; coi: number }> = {
-  2026: { profiled: 15730, verified: 11284, linked: 6942, coi: 143 },
-  2025: { profiled: 14210, verified: 9530, linked: 6105, coi: 118 },
+  2026: { profiled: 9214, verified: 6380, linked: 2147, coi: 52 },
+  2025: { profiled: 8420, verified: 5610, linked: 1960, coi: 44 },
 }
 
 export type BoSummary = {
@@ -268,7 +290,7 @@ export async function getBoSummary(f: BoFilter): Promise<BoSummary> {
     linkedEntities: Math.round(n.linked * scale),
     coiFlags: Math.round(n.coi * scale),
     coiForReview: Math.round(n.coi * scale * (coiMatches.filter((c) => c.status === "review").length / Math.max(1, coiMatches.length))),
-    shellSuspects: Math.round(n.profiled * scale * sampleShare((e) => e.shell.length >= 2) * 0.15),
+    shellSuspects: Math.round(n.profiled * scale * sampleShare((e) => e.shell.length >= 2) * 0.03),
     sourceCoverage: BO_SOURCES.map((s) => ({ code: s.code, share: sampleShare((e) => e.sources.includes(s.code)) })),
     saln: {
       recorded: coiMatches.filter((c) => c.saln === "recorded").length,
@@ -280,4 +302,65 @@ export async function getBoSummary(f: BoFilter): Promise<BoSummary> {
       .sort((a, b) => b.companies - a.companies)
       .slice(0, 6),
   }
+}
+
+// ---------------------------------------------------------------------------
+// Page view: suppliers to review, findings, shell indicator counts
+// ---------------------------------------------------------------------------
+
+export type ReviewLevel = "high" | "medium" | "low"
+
+export type ReviewSupplier = BoEntity & {
+  level: ReviewLevel
+  linkedCount: number
+  /** Plain-language findings shown under the relationship map. */
+  findings: string[]
+}
+
+/** Supplier risk for review: open COI with another signal is high; any signal is medium. */
+export function reviewSuppliers(entities: BoEntity[]): ReviewSupplier[] {
+  const rank: Record<ReviewLevel, number> = { high: 0, medium: 1, low: 2 }
+  return entities
+    .map((e) => {
+      const findings: string[] = []
+      e.owners.forEach((o, i) => {
+        if (o.otherCompanies.some((c) => c.blacklisted)) findings.push(`Owner ${i + 1} also owns a blacklisted company`)
+      })
+      for (const m of e.coi) {
+        if (m.relationship === "Same name") continue
+        const n = e.owners.findIndex((o) => o.id === m.owner.id) + 1
+        findings.push(
+          m.relationship === "Self"
+            ? `Owner ${n} is an official (${m.official.position}) at the buying agency`
+            : `Owner ${n} is a ${m.relationship.toLowerCase()} of an official at the buying agency`
+        )
+      }
+      if (e.shell.length >= 2) findings.push(`${e.shell.length} shell company indicators`)
+      const openCoi = e.coi.some((m) => m.status !== "cleared" && m.relationship !== "Same name")
+      const blacklistLink = e.owners.some((o) => o.otherCompanies.some((c) => c.blacklisted))
+      const level: ReviewLevel =
+        (openCoi && (blacklistLink || e.shell.length >= 2)) || (openCoi && e.coi.some((m) => m.status === "referred"))
+          ? "high"
+          : findings.length
+            ? "medium"
+            : "low"
+      return {
+        ...e,
+        level,
+        linkedCount: new Set(e.owners.flatMap((o) => o.otherCompanies.map((c) => c.name))).size,
+        findings,
+      }
+    })
+    .sort((a, b) => rank[a.level] - rank[b.level] || b.findings.length - a.findings.length)
+}
+
+/** Suppliers matching each shell indicator, scaled to the national profile count. */
+export async function getShellIndicatorCounts(fy: number, shellCandidates: number) {
+  const all = await allEntities(fy)
+  const sampleCandidates = all.filter((e) => e.shell.length >= 2).length
+  const factor = shellCandidates / Math.max(1, sampleCandidates)
+  return SHELL_INDICATORS.map((label) => ({
+    label,
+    value: Math.round(all.filter((e) => e.shell.includes(label)).length * factor),
+  })).sort((a, b) => b.value - a.value)
 }

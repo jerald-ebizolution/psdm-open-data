@@ -1,39 +1,47 @@
 "use client"
 
 import * as echarts from "echarts"
-import { AlertTriangle, BadgeCheck, Search } from "lucide-react"
+import { Link2, Search } from "lucide-react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
 import { useIsMobile } from "@/hooks/use-mobile"
 
+import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
-import { BO_SOURCES, type BoEntity } from "@/lib/beneficial-ownership-data"
+import { type ReviewLevel, type ReviewSupplier } from "@/lib/beneficial-ownership-data"
 import { cn } from "@/lib/utils"
 
-const CATEGORIES = [
-  { name: "Supplier", color: "#4338ca" },
-  { name: "Owner or director", color: "#818cf8" },
-  { name: "Linked company", color: "#94a3b8" },
-  { name: "Public official", color: "#dc2626" },
+const COLORS = { supplier: "#1d4ed8", owner: "#7e22ce", linked: "#93c5fd", official: "#b91c1c" }
+const LEGEND = [
+  { label: "Supplier", color: COLORS.supplier, shape: "rounded-sm" },
+  { label: "Owner", color: COLORS.owner, shape: "rounded-full" },
+  { label: "Linked company", color: COLORS.linked, shape: "rounded-sm" },
+  { label: "Official / relative", color: COLORS.official, shape: "rounded-full" },
 ]
-const sourceName = Object.fromEntries(BO_SOURCES.map((s) => [s.code, s.name]))
 
-export function EntityMap({ entities }: { entities: BoEntity[] }) {
-  // Phones: no pan/zoom/drag so a swipe scrolls the page; relationship labels hidden.
+const LEVEL: Record<ReviewLevel, { label: string; className: string }> = {
+  high: { label: "High", className: "bg-red-700 text-white" },
+  medium: { label: "Medium", className: "bg-red-100 text-red-900" },
+  low: { label: "Low", className: "bg-muted text-muted-foreground" },
+}
+
+export function BoExplorer({ suppliers }: { suppliers: ReviewSupplier[] }) {
   const isMobile = useIsMobile()
   const [q, setQ] = useState("")
-  const initial = entities.find((e) => e.coi.length) ?? entities[0]
-  const [selectedId, setSelectedId] = useState<string | undefined>(initial?.id)
-  const entity = entities.find((e) => e.id === selectedId) ?? initial
+  const [selectedId, setSelectedId] = useState(suppliers[0]?.id)
+  const entity = suppliers.find((e) => e.id === selectedId) ?? suppliers[0]
 
   const list = useMemo(() => {
     const needle = q.trim().toLowerCase()
-    return (needle ? entities.filter((e) => e.name.toLowerCase().includes(needle)) : entities).slice(0, 12)
-  }, [entities, q])
+    return needle
+      ? suppliers.filter(
+          (e) => e.name.toLowerCase().includes(needle) || e.owners.some((o) => o.initials.toLowerCase().includes(needle))
+        )
+      : suppliers
+  }, [suppliers, q])
 
   const elRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<echarts.ECharts | null>(null)
-
   useEffect(() => {
     if (!elRef.current) return
     const chart = echarts.init(elRef.current)
@@ -50,46 +58,72 @@ export function EntityMap({ entities }: { entities: BoEntity[] }) {
   useEffect(() => {
     const chart = chartRef.current
     if (!chart || !entity) return
-    type Node = { id: string; name: string; category: number; symbolSize: number; symbol?: string }
-    type Edge = { source: string; target: string; label: string; risk?: boolean }
+    type Node = Record<string, unknown> & { id: string }
+    type Edge = { source: string; target: string; lineStyle?: Record<string, unknown> }
     const nodes = new Map<string, Node>()
     const edges: Edge[] = []
     const add = (n: Node) => nodes.set(n.id, nodes.get(n.id) ?? n)
+    const box = (id: string, name: string, color: string, text: string, border?: string): Node => ({
+      id,
+      name,
+      symbol: "roundRect",
+      symbolSize: [isMobile ? 110 : 140, 38],
+      itemStyle: { color, borderColor: border ?? color, borderWidth: border ? 2 : 0 },
+      label: { show: true, position: "inside", color: text, fontSize: 11, width: isMobile ? 100 : 130, overflow: "truncate", lineHeight: 14 },
+    })
 
-    add({ id: entity.id, name: entity.name, category: 0, symbolSize: 46, symbol: "roundRect" })
-    for (const o of entity.owners) {
-      add({ id: o.id, name: o.initials, category: 1, symbolSize: 30 })
-      edges.push({ source: o.id, target: entity.id, label: o.share !== null ? `${o.role} · ${o.share}%` : o.role })
+    add(box(entity.id, entity.name, COLORS.supplier, "#fff"))
+    entity.owners.forEach((o, i) => {
+      add({
+        id: o.id,
+        name: `Owner ${i + 1}${o.share !== null ? ` · ${o.share}%` : ` · ${o.role}`}`,
+        symbolSize: 34,
+        itemStyle: { color: COLORS.owner },
+        label: { show: true, position: "bottom", fontSize: 11, color: "#111827" },
+      })
+      edges.push({ source: o.id, target: entity.id })
       for (const c of o.otherCompanies) {
         const id = `C-${c.name}`
-        add({ id, name: c.name, category: 2, symbolSize: 26, symbol: "roundRect" })
-        edges.push({ source: o.id, target: id, label: c.share !== null ? `Also owns ${c.share}%` : "Also a director" })
+        add(
+          c.blacklisted
+            ? box(id, `${c.name}\nblacklisted`, "#fee2e2", "#991b1b", "#b91c1c")
+            : box(id, c.name, COLORS.linked, "#0f172a")
+        )
+        edges.push({ source: o.id, target: id })
       }
-    }
-    for (const m of entity.coi) {
-      const id = `OFF-${m.official.id}`
-      add({ id, name: `${m.official.initials}\n${m.official.position}`, category: 3, symbolSize: 32 })
-      edges.push({ source: m.owner.id, target: id, label: m.relationship === "Self" ? "Same person" : `${m.relationship} of`, risk: true })
+    })
+    for (const m of entity.coi.filter((x) => x.relationship !== "Same name")) {
+      const off = `OFF-${m.official.id}`
+      const pe = `PE-${m.official.agency}`
+      add({
+        id: off,
+        name: m.relationship === "Self" ? `Official (${m.official.position})` : "Official (relative)",
+        symbolSize: 34,
+        itemStyle: { color: COLORS.official },
+        label: { show: true, position: "bottom", fontSize: 11, color: "#111827" },
+      })
+      add(box(pe, m.official.agency, "#ffffff", "#111827", "#cbd5e1"))
+      const risk = { color: COLORS.official, width: 2, type: "dashed" }
+      edges.push({ source: m.owner.id, target: off, lineStyle: risk })
+      edges.push({ source: off, target: pe, lineStyle: risk })
     }
 
     chart.setOption(
       {
-        color: CATEGORIES.map((c) => c.color),
-        tooltip: { show: false },
+        tooltip: {
+          formatter: (p: { dataType: string; data: { name?: string } }) => (p.dataType === "node" ? (p.data.name ?? "").replace("\n", " · ") : ""),
+        },
         series: [
           {
             type: "graph",
             layout: "force",
             roam: !isMobile,
             draggable: !isMobile,
-            force: isMobile ? { repulsion: 220, edgeLength: [55, 95], gravity: 0.1 } : { repulsion: 420, edgeLength: [90, 150], gravity: 0.06 },
-            categories: CATEGORIES.map((c) => ({ name: c.name, itemStyle: { color: c.color } })),
-            label: { show: true, position: "bottom", fontSize: 11, color: "#111827", width: 130, overflow: "truncate" },
-            edgeLabel: { show: !isMobile, fontSize: 10, color: "#6b7280", formatter: (p: { data: Edge }) => p.data.label },
-            lineStyle: { color: "#94a3b8", width: 1.5, curveness: 0.05 },
+            force: isMobile ? { repulsion: 260, edgeLength: [60, 100], gravity: 0.1 } : { repulsion: 520, edgeLength: [90, 150], gravity: 0.06 },
+            lineStyle: { color: "#94a3b8", width: 1.5 },
             emphasis: { focus: "adjacency" },
             data: [...nodes.values()],
-            links: edges.map((e) => ({ ...e, lineStyle: e.risk ? { color: "#dc2626", width: 2.5, type: "dashed" } : undefined })),
+            links: edges,
           },
         ],
       },
@@ -97,70 +131,83 @@ export function EntityMap({ entities }: { entities: BoEntity[] }) {
     )
   }, [entity, isMobile])
 
-  if (!entity) return <p className="border-t px-4 py-10 text-center text-sm text-muted-foreground">No suppliers match the selected filters.</p>
-
   return (
-    <div className="grid lg:grid-cols-[16rem_1fr]">
-      {/* Supplier picker */}
-      <aside className="border-t p-4 lg:border-r">
-        <div className="relative mb-3">
+    <div className="grid gap-5 lg:grid-cols-[22rem_1fr]">
+      {/* Suppliers to review */}
+      <Card className="gap-3 p-4">
+        <h2 className="text-sm font-semibold text-gray-900">Suppliers to Review</h2>
+        <div className="relative">
           <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
-          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search supplier" aria-label="Search supplier" className="pl-9" />
+          <Input type="search" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Supplier or owner" aria-label="Search supplier or owner" className="pl-9" />
         </div>
-        <ul className="max-h-44 space-y-0.5 overflow-y-auto lg:max-h-[420px]">
-          {list.map((e) => (
-            <li key={e.id}>
-              <button
-                type="button"
-                onClick={() => setSelectedId(e.id)}
-                className={cn(
-                  "flex w-full items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted",
-                  e.id === entity.id && "bg-indigo-50 font-semibold text-indigo-900"
-                )}
-              >
-                <span className="truncate">{e.name}</span>
-                {e.coi.length > 0 && <AlertTriangle className="size-3.5 shrink-0 text-red-600" aria-label="Conflict of interest" />}
-              </button>
-            </li>
-          ))}
-          {!list.length && <li className="px-2 py-1.5 text-sm text-muted-foreground">No match.</li>}
+        <ul className="max-h-104 space-y-2 overflow-y-auto">
+          {list.map((e) => {
+            const active = e.id === entity?.id
+            return (
+              <li key={e.id}>
+                <button
+                  type="button"
+                  onClick={() => setSelectedId(e.id)}
+                  aria-pressed={active}
+                  className={cn(
+                    "flex w-full items-center gap-3 rounded-lg border px-3 py-2.5 text-left transition-colors",
+                    active ? "border-[#1d4ed8] bg-blue-50/60" : "border-gray-200 hover:bg-muted/50"
+                  )}
+                >
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm font-semibold">{e.name}</span>
+                    <span className="block text-xs text-muted-foreground">
+                      {e.owners.length} owner{e.owners.length > 1 ? "s" : ""} · {e.linkedCount} linked
+                    </span>
+                  </span>
+                  <span className={cn("rounded-full px-2.5 py-0.5 text-xs font-semibold", LEVEL[e.level].className)}>{LEVEL[e.level].label}</span>
+                </button>
+              </li>
+            )
+          })}
+          {!list.length && <li className="text-sm text-muted-foreground">No supplier or owner matches “{q}”.</li>}
         </ul>
-      </aside>
+      </Card>
 
-      <div className="border-t">
-        <div className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4">
-          <div>
-            <p className="font-semibold">{entity.name}</p>
-            <p className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {entity.form}
-              <span>·</span>
-              {entity.verified ? (
-                <span className="inline-flex items-center gap-1 text-emerald-700">
-                  <BadgeCheck className="size-3.5" /> Disclosure verified
-                </span>
-              ) : (
-                <span>Disclosure not yet verified</span>
-              )}
-              <span>·</span>
-              Sources: {entity.sources.map((s) => sourceName[s]).join(", ")}
-            </p>
+      {/* Relationship map */}
+      <Card className="gap-0 py-0">
+        <div className="space-y-2 px-4 pt-3.5 pb-3">
+          <div className="space-y-0.5">
+            <h2 className="flex items-center text-sm font-semibold text-gray-900">
+              <Link2 className="mr-2 size-4 text-blue-600" aria-hidden />
+              Entity Relationship Map{entity ? ` · ${entity.name}` : ""}
+            </h2>
+            <p className="pl-6 text-xs text-gray-500">Owners, linked companies and matches to public officials</p>
           </div>
           <ul className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-            {CATEGORIES.map((c) => (
-              <li key={c.name} className="flex items-center gap-1.5">
-                <span className="size-2.5 rounded-sm" style={{ background: c.color }} aria-hidden />
-                {c.name}
+            {LEGEND.map((l) => (
+              <li key={l.label} className="flex items-center gap-1.5">
+                <span className={cn("size-2.5", l.shape)} style={{ background: l.color }} aria-hidden />
+                {l.label}
               </li>
             ))}
           </ul>
         </div>
-        <div ref={elRef} className="h-[320px] w-full sm:h-[400px]" role="img" aria-label={`Ownership map of ${entity.name}`} />
-        {entity.shell.length > 0 && (
-          <div className="mx-5 mb-4 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-900">
-            <span className="font-semibold">Shell company indicators:</span> {entity.shell.join(" · ")}
-          </div>
-        )}
-      </div>
+        <div className="px-4">
+          <div
+            ref={elRef}
+            className="h-80 w-full rounded-lg bg-slate-50 sm:h-96"
+            role="img"
+            aria-label={entity ? `Ownership map of ${entity.name}` : "Ownership map"}
+          />
+        </div>
+        <div className="flex flex-wrap gap-2 px-4 py-3">
+          {entity?.findings.length ? (
+            entity.findings.map((f) => (
+              <span key={f} className="rounded-md bg-red-50 px-2.5 py-1 text-xs text-red-800">
+                {f}
+              </span>
+            ))
+          ) : (
+            <span className="text-xs text-muted-foreground">No risk findings for this supplier.</span>
+          )}
+        </div>
+      </Card>
     </div>
   )
 }

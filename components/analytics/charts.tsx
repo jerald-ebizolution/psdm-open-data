@@ -255,10 +255,13 @@ export function PieChart({
   parts,
   format = "count",
   height = 250,
+  donut,
 }: {
   parts: { label: string; value: number; color?: string }[]
   format?: ValueFormat
   height?: number
+  /** Render as a donut with this figure (and caption) in the centre. */
+  donut?: { value: string; caption?: string }
 }) {
   const isMobile = useIsMobile()
   const f = FORMATS[format]
@@ -271,7 +274,13 @@ export function PieChart({
   return (
     <div className="@container min-w-0">
     <div className="flex flex-col items-center gap-3 @md:flex-row">
-      <div className="w-full @md:w-[58%]" style={{ height: size }}>
+      <div className="relative w-full @md:w-[58%]" style={{ height: size }}>
+        {donut && (
+          <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
+            <span className="text-2xl font-bold text-gray-900 tabular-nums">{donut.value}</span>
+            {donut.caption && <span className="text-[11px] text-gray-500">{donut.caption}</span>}
+          </div>
+        )}
         <ResponsiveContainer width="100%" height="100%">
           <RePieChart>
             <Pie
@@ -281,8 +290,10 @@ export function PieChart({
               cx="50%"
               cy="50%"
               outerRadius="78%"
+              innerRadius={donut ? "56%" : 0}
+              paddingAngle={donut ? 2 : 0}
               labelLine={false}
-              label={({ percent }) => ((percent ?? 0) >= 0.06 ? `${Math.round((percent ?? 0) * 100)}%` : "")}
+              label={donut ? false : ({ percent }) => ((percent ?? 0) >= 0.06 ? `${Math.round((percent ?? 0) * 100)}%` : "")}
               stroke="#fff"
               strokeWidth={1}
               isAnimationActive={false}

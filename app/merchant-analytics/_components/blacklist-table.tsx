@@ -7,6 +7,7 @@ import { downloadCsv } from "@/components/ocds/csv"
 import { daysBetween, formatAwardDate, formatCount } from "@/components/ocds/format"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select"
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table"
 import {
   type BlacklistedSupplier,
@@ -62,16 +63,11 @@ export function BlacklistTable({
   const [page, setPage] = useState(1)
   const [open, setOpen] = useState<string | null>(null)
 
-  const views: { key: View; label: string; value: number; tone: string }[] = [
-    { key: "current", label: "Currently blacklisted", value: report.current, tone: "bg-red-50 text-red-900" },
-    { key: "perpetual", label: "Perpetually blacklisted", value: report.perpetual, tone: "bg-red-100 text-red-950" },
-    { key: "delisted", label: "Delisted / cleared", value: report.delisted, tone: "bg-emerald-50 text-emerald-900" },
-    {
-      key: "linked",
-      label: "New companies of blacklisted owners",
-      value: report.newLinkedCompanies,
-      tone: "bg-amber-50 text-amber-900",
-    },
+  const views: { key: View; label: string; value: number }[] = [
+    { key: "current", label: "Currently blacklisted", value: report.current },
+    { key: "perpetual", label: "Perpetually blacklisted", value: report.perpetual },
+    { key: "delisted", label: "Delisted / cleared", value: report.delisted },
+    { key: "linked", label: "New companies of blacklisted owners", value: report.newLinkedCompanies },
   ]
 
   const rows = useMemo(() => {
@@ -116,31 +112,8 @@ export function BlacklistTable({
 
   return (
     <div>
-      {/* Summary — each tile is also a filter */}
-      <div className="grid gap-3 px-4 pb-4 sm:grid-cols-2 xl:grid-cols-4">
-        {views.map((v) => (
-          <button
-            key={v.key}
-            type="button"
-            aria-pressed={view === v.key}
-            onClick={() => {
-              setView(view === v.key ? "all" : v.key)
-              setPage(1)
-            }}
-            className={cn(
-              "rounded-lg px-4 py-3 text-left ring-1 ring-transparent transition",
-              v.tone,
-              view === v.key ? "ring-2 ring-[#313D85]" : "hover:ring-foreground/15"
-            )}
-          >
-            <p className="text-xs font-medium opacity-80">{v.label}</p>
-            <p className="text-xl font-semibold tabular-nums">{formatCount(v.value)}</p>
-          </button>
-        ))}
-      </div>
-
       {/* Search + export */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 pb-3">
         <div className="relative w-full max-w-sm">
           <Search
             className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
@@ -158,12 +131,26 @@ export function BlacklistTable({
             className="pl-9"
           />
         </div>
-        <div className="flex items-center gap-3">
-          {view !== "all" && (
-            <button type="button" className="text-sm text-[#2a78d6] hover:underline" onClick={() => setView("all")}>
-              Show all suppliers
-            </button>
-          )}
+        <div className="flex flex-wrap items-center gap-2">
+          <Select
+            value={view}
+            onValueChange={(v) => {
+              setView(v as View)
+              setPage(1)
+            }}
+          >
+            <SelectTrigger className="w-64" aria-label="Show">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              {views.map((v) => (
+                <SelectItem key={v.key} value={v.key}>
+                  {v.label} ({formatCount(v.value)})
+                </SelectItem>
+              ))}
+              <SelectItem value="all">All suppliers ({formatCount(report.suppliers.length)})</SelectItem>
+            </SelectContent>
+          </Select>
           <Button variant="outline" disabled={!rows.length} onClick={exportCsv}>
             <Download /> Export CSV
           </Button>
@@ -176,11 +163,11 @@ export function BlacklistTable({
             <TableRow>
               <TableHead className="w-8 pl-4" />
               <TableHead>Supplier</TableHead>
-              <TableHead>Organization type</TableHead>
-              <TableHead className="text-center">Times blacklisted</TableHead>
-              <TableHead>Latest blacklisting</TableHead>
+              <TableHead>Org type</TableHead>
+              <TableHead className="text-center">Offenses</TableHead>
+              <TableHead>Period</TableHead>
               <TableHead>Status</TableHead>
-              <TableHead className="pr-4">Linked companies</TableHead>
+              <TableHead className="pr-4">BO linkage</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -220,8 +207,8 @@ export function BlacklistTable({
                       </span>
                     </TableCell>
                     <TableCell className="whitespace-normal">
-                      <p>{latest.agency}</p>
-                      <p className="text-xs text-muted-foreground tabular-nums">{period(latest)}</p>
+                      <p className="tabular-nums">{period(latest)}</p>
+                      <p className="text-xs text-muted-foreground">{latest.agency}</p>
                     </TableCell>
                     <TableCell>
                       <StatusBadge status={s.status} />
@@ -235,10 +222,12 @@ export function BlacklistTable({
                           )}
                         >
                           {newLinks ? <AlertTriangle className="size-3" aria-hidden /> : <Link2 className="size-3" aria-hidden />}
-                          {s.linked.length} linked
+                          {newLinks
+                            ? `${newLinks} new compan${newLinks > 1 ? "ies" : "y"} with shared owner`
+                            : `${s.linked.length} linked compan${s.linked.length > 1 ? "ies" : "y"}`}
                         </span>
                       ) : (
-                        <span className="text-xs text-muted-foreground">None</span>
+                        <span className="text-xs text-muted-foreground">None found</span>
                       )}
                     </TableCell>
                   </TableRow>
@@ -263,6 +252,10 @@ export function BlacklistTable({
           {rows.length
             ? `Showing ${(current - 1) * PAGE_SIZE + 1}–${(current - 1) * PAGE_SIZE + visible.length} of ${rows.length} suppliers`
             : "No suppliers"}
+          <span className="block text-xs">
+            Source: GPPB blacklist until an NGPA source is available (DS-OD-08). Beneficial owner names are masked;
+            agency rankings stay internal.
+          </span>
         </p>
         {pageCount > 1 && (
           <div className="flex items-center gap-2">

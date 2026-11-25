@@ -1,255 +1,185 @@
-import { RefreshCw } from "lucide-react"
-import Link from "next/link"
+import { BarChart3, Truck } from "lucide-react"
 
 import { ColumnChart } from "@/components/analytics/charts"
-import { FilterBar } from "@/components/analytics/filter-bar"
-import { change, Delta, KpiGrid, KpiTile, pct, pesoCompact, SampleDataNote, SectionCard, SplitBar } from "@/components/analytics/ui"
-import { formatCount } from "@/components/ocds/format"
+import { change, KpiGrid, KpiTile, pct, pesoCompact, SectionCard } from "@/components/analytics/ui"
+import { formatAwardDate, formatCount } from "@/components/ocds/format"
 import { Card } from "@/components/ui/card"
-import { CATALOGUE } from "@/lib/emarketplace-data"
+import { asOfDate } from "@/lib/analytics-mock"
 import { getFiscalYears, resolveFiscalYear } from "@/lib/ocds-fiscal-years"
 import { getRegions } from "@/lib/ocds-regions"
-import { cn } from "@/lib/utils"
-import { getPriceSearchData, getStoreSummary, parseStoreFilter } from "@/lib/virtual-store-data"
+import { getStoreDashboard } from "@/lib/virtual-store-data"
 import { PriceSearch } from "./_components/price-search"
+import { UtilizationCard } from "./_components/utilization-card"
 
-type SearchParams = Promise<{ [key: string]: string | string[] | undefined }>
+// One colour per year; the latest year is the brand blue.
+const YEAR_COLORS = ["#cbd5e1", "#f97316", "#0088FE"]
 
-const ORANGE = "#c2410c"
-const time = new Intl.DateTimeFormat("en-PH", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZone: "Asia/Manila" })
-
-export default async function VirtualStoreAnalytics({ searchParams }: { searchParams: SearchParams }) {
-  const [params, fiscalYears, regions] = await Promise.all([searchParams, getFiscalYears(), getRegions()])
-  const filter = parseStoreFilter(
-    params,
-    resolveFiscalYear(params.fy, fiscalYears),
-    regions.map((r) => r.code)
-  )
-  const [s, search] = await Promise.all([getStoreSummary(filter), getPriceSearchData(filter)])
-  const fy = filter.fiscalYear
+export default async function VirtualStoreAnalytics() {
+  const [fiscalYears, regions] = await Promise.all([getFiscalYears(), getRegions()])
+  // No filters: the present fiscal year, nationwide.
+  const fy = resolveFiscalYear(undefined, fiscalYears)
+  const d = await getStoreDashboard(fy)
   const regionNames = Object.fromEntries(regions.map((r) => [r.code, r.name]))
-
-  const link = (changes: Record<string, string | null>) => {
-    const next = new URLSearchParams()
-    const base: Record<string, string | null> = { fy: String(fy), region: filter.region, item: filter.item, ...changes }
-    for (const [k, v] of Object.entries(base)) if (v) next.set(k, v)
-    return `?${next}`
-  }
+  const yearColors = d.years.map((_, i) => YEAR_COLORS[YEAR_COLORS.length - d.years.length + i])
 
   return (
     <div className="flex flex-col gap-5">
-      {/* Header, filters, headline figure and KPIs */}
+      {/* Header and key figures */}
       <Card className="gap-4 p-4 sm:p-5">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-1">
-            <h1 className="text-xl font-semibold tracking-tight text-[#313D85]">Virtual Store Analytics</h1>
-            <p className="text-sm text-muted-foreground">
-              Store purchases, delivery orders, utilization, unmet demand and price benchmarking.
-            </p>
-          </div>
-          <FilterBar
-            fiscalYear={fy}
-            fiscalYears={fiscalYears}
-            selects={[
-              { param: "region", label: "Region", allLabel: "All regions", value: filter.region, options: regions },
-              {
-                param: "item",
-                label: "Item",
-                allLabel: "All items",
-                value: filter.item,
-                options: CATALOGUE.map((i) => ({ code: i.code, name: i.name })),
-                className: "w-56 bg-white",
-              },
-            ]}
-          />
-        </div>
-
-        {/* Headline figure */}
-        <div className="flex flex-wrap items-end gap-x-8 gap-y-3 rounded-lg bg-orange-50 px-4 py-4">
-          <div>
-            <p className="text-sm font-medium text-orange-900">Total purchases, FY {fy}</p>
-            <p className="text-2xl font-semibold tracking-tight text-orange-800 sm:text-3xl tabular-nums">{pesoCompact(s.purchases)}</p>
-          </div>
-          <div className="pb-1 text-sm">
-            {s.purchasesPriorYear > 0 && <Delta value={change(s.purchases, s.purchasesPriorYear)} label="vs last year" />}
-            <p className="text-muted-foreground">
-              {pct(s.utilization)} of the APP-CSE plan used through the store
-            </p>
+        <div className="space-y-2">
+          <h1 className="text-xl font-semibold tracking-tight text-[#313D85]">Virtual Store Analytics</h1>
+          <p className="text-sm text-muted-foreground">
+            Common-use supplies: listings, availability, agency utilization, unmet demand and spending.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <span className="inline-flex items-center gap-1.5 rounded-full border border-green-200 bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-800">
+              <span className="size-1.5 rounded-full bg-green-600" aria-hidden /> Live · IAR and FACT
+            </span>
+            <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
+              Sample data
+            </span>
+            <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 text-xs font-medium text-blue-800">
+              External · Authenticated (summary public)
+            </span>
+            <span className="rounded-md border border-gray-200 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
+              FY {fy}
+            </span>
           </div>
         </div>
 
-        <KpiGrid>
-          <KpiTile tone="amber" label="Product Listings" value={formatCount(s.listings)} caption="Items in the store" />
-          <KpiTile tone="plain" label="Purchase / Delivery Orders" value={formatCount(s.orders)} caption="Agency delivery orders this year" />
-          <KpiTile tone="blue" label="Total Purchases" value={pesoCompact(s.purchases)} caption="All agencies" />
+        <KpiGrid columns={5}>
+          <KpiTile tone="blue" label="Product Listings" value={formatCount(d.listings)} caption="Common-use items" />
           <KpiTile
-            tone="green"
+            tone="plain"
+            label="Purchase / Delivery Orders"
+            value={formatCount(d.orders)}
+            delta={d.ordersPriorYear ? { value: change(d.orders, d.ordersPriorYear), label: "vs last year" } : undefined}
+          />
+          <KpiTile tone="green" label="Total Purchases" value={pesoCompact(d.purchases)} caption="Year to date" />
+          <KpiTile
+            tone="violet"
             label="Agencies Using the Store"
-            value={formatCount(s.agenciesUsing)}
-            caption={`${pct(s.agenciesUsing / Math.max(1, s.agenciesWithPlan))} of agencies with an APP-CSE`}
+            value={formatCount(d.agenciesUsing)}
+            caption={`${pct(d.agenciesUsing / Math.max(1, d.activeAgencies), 0)} of active agencies`}
+          />
+          <KpiTile
+            tone="red"
+            label="Unmet Demand"
+            value={pesoCompact(d.unmetValue)}
+            caption={`${formatCount(d.outOfStockOrders)} out-of-stock orders`}
           />
         </KpiGrid>
       </Card>
 
-      {/* Utilization heatmap + price search */}
-      <div className="grid gap-5 xl:grid-cols-5">
-        <SectionCard className="xl:col-span-3" title="Utilization by Region and Month" description="Store purchases as a share of the monthly APP-CSE plan · click a region to filter">
-          <div className="overflow-x-auto">
-            <table className="w-full border-separate border-spacing-0.5 text-[11px]">
-              <thead>
-                <tr>
-                  <th className="w-24" />
-                  {s.months.map((m) => (
-                    <th key={m} className="pb-1 font-medium text-muted-foreground">
-                      {m}
-                    </th>
-                  ))}
-                </tr>
-              </thead>
-              <tbody>
-                {s.heatmap.map((row) => {
-                  const active = row.region === filter.region
-                  return (
-                    <tr key={row.region} className={cn(filter.region && !active && "opacity-40")}>
-                      <th className="pr-2 text-left font-medium whitespace-nowrap">
-                        <Link href={link({ region: active ? null : row.region })} scroll={false} className={cn("hover:underline", active && "font-semibold text-orange-800")}>
-                          {regionNames[row.region] ?? row.region}
-                        </Link>
-                      </th>
-                      {row.months.slice(0, s.months.length).map((v, i) => (
-                        <td
-                          key={i}
-                          title={`${regionNames[row.region]} · ${s.months[i]}: ${v === null ? "—" : pct(v, 0)}`}
-                          className="h-6 min-w-9 rounded-sm text-center font-medium tabular-nums"
-                          style={{
-                            background: `rgba(194, 65, 12, ${0.08 + Math.min(1, v ?? 0) * 0.85})`,
-                            color: (v ?? 0) > 0.55 ? "#fff" : "#431407",
-                          }}
-                        >
-                          {v === null ? "" : Math.round(v * 100)}
-                        </td>
-                      ))}
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
-          <p className="mt-2 text-xs text-muted-foreground">Values are % of plan; darker = higher utilization.</p>
-        </SectionCard>
+      {/* Monthly purchases by year */}
+      <SectionCard icon={BarChart3} title="Monthly Purchases by Year" description="Colour-coded by year">
+        <ColumnChart
+          data={d.monthlyByYear}
+          xKey="month"
+          format="peso"
+          height={300}
+          series={d.years.map((y, i) => ({ key: String(y), label: String(y), color: yearColors[i] }))}
+        />
+      </SectionCard>
 
-        <SectionCard className="xl:col-span-2" title="Price Search" description="Find an item or a purchase order · store vs. external price">
-          <PriceSearch key={`${fy}-${filter.region}-${filter.item}`} data={search} />
-        </SectionCard>
-      </div>
-
-      {/* Delivery orders + unmet demand + IAR/FACT */}
-      <div className="grid gap-5 lg:grid-cols-5">
+      {/* Fulfilled vs out of stock + utilization */}
+      <div className="grid gap-5 lg:grid-cols-2">
         <SectionCard
-          className="lg:col-span-3"
-          title="Actual vs. Fulfilled Delivery Orders"
-          description={`${pct(s.fulfilledRate)} of agency delivery orders fulfilled · ${formatCount(s.outOfStockOrders)} out of stock`}
+          icon={BarChart3}
+          title="Actual vs. Fulfilled Orders"
+          description="Out-of-stock orders show unmet demand, by quarter"
         >
-          <ColumnChart
-            data={s.deliveryOrders}
-            xKey="month"
-            height={280}
-            series={[
-              { key: "ordered", label: "Ordered", color: "#0088FE" },
-              { key: "fulfilled", label: "Fulfilled", color: "#00C49F" },
-              { key: "outOfStock", label: "Out of stock", color: "#FF8042" },
-            ]}
-          />
-        </SectionCard>
-
-        <div className="flex flex-col gap-5 lg:col-span-2">
-          <SectionCard title="Unmet Demand" description="Ordered but out of stock">
-            <ol className="divide-y text-sm">
-              {s.unmet.map((u, i) => (
-                <li key={u.code} className="grid grid-cols-[1.25rem_1fr_auto] items-center gap-2 py-2">
-                  <span className="font-semibold text-orange-700 tabular-nums">{i + 1}</span>
-                  <span className="min-w-0">
-                    <span className="block truncate">{u.name}</span>
-                    <span className="text-xs text-muted-foreground">
-                      {formatCount(u.quantity)} {u.unit}
-                    </span>
+          <ul className="space-y-3">
+            {d.quarters.map((q) => {
+              const total = Math.max(1, q.fulfilled + q.outOfStock)
+              return (
+                <li
+                  key={q.quarter}
+                  className="grid grid-cols-[2rem_1fr_auto] items-center gap-3 text-sm"
+                  title={`${formatCount(q.fulfilled)} fulfilled · ${formatCount(q.outOfStock)} out of stock`}
+                >
+                  <span>{q.quarter}</span>
+                  <span className="flex h-5 overflow-hidden rounded" aria-hidden>
+                    <span className="h-full bg-[#0088FE]" style={{ width: `${(q.fulfilled / total) * 100}%` }} />
+                    <span className="h-full bg-[#f97316]" style={{ width: `${(q.outOfStock / total) * 100}%` }} />
                   </span>
-                  <span className="font-semibold tabular-nums">{pesoCompact(u.value)}</span>
+                  <span className="whitespace-nowrap">
+                    <span className="font-semibold tabular-nums">{pct(q.fulfilled / total, 0)}</span>{" "}
+                    <span className="text-muted-foreground">fulfilled</span>
+                  </span>
                 </li>
+              )
+            })}
+          </ul>
+          <ul className="mt-3 flex flex-wrap gap-4 text-xs text-muted-foreground">
+            <li className="flex items-center gap-1.5">
+              <span className="size-2.5 rounded-sm bg-[#0088FE]" aria-hidden /> Fulfilled
+            </li>
+            <li className="flex items-center gap-1.5">
+              <span className="size-2.5 rounded-sm bg-[#f97316]" aria-hidden /> Out of stock (unmet)
+            </li>
+          </ul>
+
+          <p className="mt-5 text-sm font-semibold">Most unmet items</p>
+          <ul className="mt-1 divide-y text-sm">
+            {d.unmetItems.map((u) => (
+              <li key={u.code} className="flex items-center justify-between gap-3 py-2.5">
+                <span className="truncate">{u.name}</span>
+                <span className="font-semibold whitespace-nowrap tabular-nums">{formatCount(u.orders)} orders</span>
+              </li>
+            ))}
+          </ul>
+        </SectionCard>
+
+        <UtilizationCard
+          byRegion={d.utilizationByRegion.map((r) => ({ label: regionNames[r.code] ?? r.code, rate: r.rate }))}
+          byType={d.utilizationByType}
+        />
+      </div>
+
+      {/* Price search */}
+      <PriceSearch items={d.priceItems} orders={d.purchaseOrders} />
+
+      {/* Agency delivery orders */}
+      <SectionCard icon={Truck} title="Agency Delivery Orders" description="Top agencies by Virtual Store spend" flush>
+        <div className="overflow-x-auto border-t">
+          <table className="w-full min-w-170 text-sm">
+            <thead className="bg-muted/50">
+              <tr className="text-left text-xs text-muted-foreground">
+                <th className="py-2.5 pl-4 font-medium">Agency</th>
+                <th className="py-2.5 text-right font-medium">Delivery orders</th>
+                <th className="py-2.5 text-right font-medium">Purchases</th>
+                <th className="py-2.5 text-right font-medium">Out of stock</th>
+                <th className="py-2.5 pr-4 pl-6 font-medium">Latest IAR</th>
+              </tr>
+            </thead>
+            <tbody>
+              {d.agencyOrders.map((a) => (
+                <tr key={a.id} className="border-t">
+                  <td className="max-w-72 truncate py-2.5 pl-4" title={a.name}>
+                    {a.name}
+                  </td>
+                  <td className="py-2.5 text-right tabular-nums">{formatCount(a.deliveryOrders)}</td>
+                  <td className="py-2.5 text-right font-semibold tabular-nums">{pesoCompact(a.purchases)}</td>
+                  <td className="py-2.5 text-right tabular-nums">{formatCount(a.outOfStock)}</td>
+                  <td className="py-2.5 pr-4 pl-6 whitespace-nowrap">
+                    <span className={a.latestIar.signed ? "text-foreground" : "text-amber-700"}>
+                      {a.latestIar.signed ? "Signed" : "Pending"}
+                    </span>
+                    <span className="text-muted-foreground"> · {formatAwardDate(a.latestIar.date)}</span>
+                  </td>
+                </tr>
               ))}
-            </ol>
-          </SectionCard>
-
-          <SectionCard
-            title="IAR and FACT Updates"
-            action={
-              <span className="inline-flex items-center gap-1 rounded-full bg-slate-700 px-2 py-0.5 text-[11px] font-semibold text-white">
-                <RefreshCw className="size-3" aria-hidden /> Integrated feed
-              </span>
-            }
-          >
-            {search.updates.length ? (
-              <ul className="space-y-2.5 text-sm">
-                {search.updates.map((u) => (
-                  <li key={u.id} className="flex gap-3">
-                    <span
-                      className={cn(
-                        "mt-0.5 h-fit rounded px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-                        u.source === "IAR" ? "bg-orange-100 text-orange-800" : "bg-slate-200 text-slate-800"
-                      )}
-                    >
-                      {u.source}
-                    </span>
-                    <span className="min-w-0 flex-1">
-                      <span className="block leading-snug">{u.text}</span>
-                      <span className="text-xs text-muted-foreground">{time.format(new Date(u.at))}</span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p className="text-sm text-muted-foreground">No recent IAR or FACT updates for this selection.</p>
-            )}
-          </SectionCard>
+            </tbody>
+          </table>
         </div>
-      </div>
+      </SectionCard>
 
-      {/* Utilization per agency + availability */}
-      <div className="grid gap-5 lg:grid-cols-5">
-        <SectionCard className="lg:col-span-3" title="Utilization per Agency" description="Largest APP-CSE plans · store purchases vs. plan">
-          {s.agencies.length ? (
-            <ul className="space-y-3">
-              {s.agencies.map((a) => {
-                const rate = a.planned ? a.purchased / a.planned : 0
-                return (
-                  <li key={a.id} className="space-y-1">
-                    <div className="flex items-baseline justify-between gap-3 text-sm">
-                      <span className="truncate" title={a.name}>
-                        {a.name}
-                      </span>
-                      <span className="shrink-0 font-semibold tabular-nums">{pct(rate, 0)}</span>
-                    </div>
-                    <div className="h-2 overflow-hidden rounded-full bg-muted">
-                      <div className="h-full rounded-full" style={{ width: `${Math.min(1, rate) * 100}%`, background: ORANGE }} />
-                    </div>
-                    <p className="text-xs text-muted-foreground">
-                      {pesoCompact(a.purchased)} of {pesoCompact(a.planned)} planned
-                    </p>
-                  </li>
-                )
-              })}
-            </ul>
-          ) : (
-            <p className="text-sm text-muted-foreground">No agencies with an APP-CSE for this selection.</p>
-          )}
-        </SectionCard>
-
-        <SectionCard className="lg:col-span-2" title="Stock Availability" description="Product listings by stock level">
-          <SplitBar parts={s.availability} />
-        </SectionCard>
-      </div>
-
-      <SampleDataNote />
+      {/* Footer */}
+      <p className="px-1 text-xs text-gray-500">
+        Data as of {formatAwardDate(asOfDate(fy))} · Source: Virtual Store orders, IAR and FACT integration. External
+        benchmarks are indicative only · SAMPLE DATA, not official PhilGEPS or PS-DBM values.
+      </p>
     </div>
   )
 }

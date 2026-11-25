@@ -6,7 +6,6 @@ import { useEffect, useMemo, useRef, useState } from "react"
 
 import { useIsMobile } from "@/hooks/use-mobile"
 
-import { BarList } from "@/components/analytics/ui"
 import { formatCount } from "@/components/ocds/format"
 import { Button } from "@/components/ui/button"
 import { type RegionStats } from "@/lib/merchant-analytics-data"
@@ -20,7 +19,7 @@ import {
   getAreaStats,
   getSectorBreakdown,
 } from "@/lib/merchant-geo"
-// import { cn } from "@/lib/utils"
+import { cn } from "@/lib/utils"
 
 type Crumb = { psgc: number; name: string; suppliers: number; activeRate: number; topCategory: string }
 type Feature = { properties: Record<string, string | number> }
@@ -35,6 +34,7 @@ export function GeoExplorer({
   regionNames,
   seed,
   initialRegion,
+  outsidePhilippines = 0,
 }: {
   regions: RegionStats[]
   regionNames: Record<string, string>
@@ -42,6 +42,8 @@ export function GeoExplorer({
   seed: string
   /** Start drilled into this region (from the Region slicer). */
   initialRegion?: RegionStats
+  /** Foreign suppliers (no Philippine address), listed at country level. */
+  outsidePhilippines?: number
 }) {
   // Phones: no pan/zoom so a swipe scrolls the page; tap still drills down.
   const isMobile = useIsMobile()
@@ -195,11 +197,24 @@ export function GeoExplorer({
     [current.psgc, current.suppliers]
   )
   const childLabel = CHILD_LABEL[depth]
+  const topSector = sectors[0]?.label ?? "—"
+
+  // Ranked list: top areas, the rest folded into "Other …", plus suppliers
+  // registered abroad when looking at the whole country.
+  const TOP = 6
+  const ranked: { key: string; name: string; suppliers: number; psgc?: number; muted?: boolean }[] = [
+    ...nodes.slice(0, TOP).map((n) => ({ key: String(n.psgc), name: n.name, suppliers: n.suppliers, psgc: n.psgc })),
+  ]
+  const rest = nodes.slice(TOP).reduce((a, n) => a + n.suppliers, 0)
+  if (rest) ranked.push({ key: "other", name: `Other ${childLabel.many.toLowerCase()}`, suppliers: rest, muted: true })
+  if (depth === 0 && outsidePhilippines)
+    ranked.push({ key: "abroad", name: "Outside the Philippines", suppliers: outsidePhilippines, muted: true })
+  const rankMax = Math.max(1, ...ranked.map((r) => r.suppliers))
 
   return (
-    <div className="grid lg:h-110 lg:grid-cols-[4fr_6fr]">
+    <div className="grid border-t xl:h-110 xl:grid-cols-[5fr_4fr_3fr]">
       {/* Map */}
-      <div className="relative flex min-h-0 flex-col border-t lg:border-r">
+      <div className="relative flex min-h-0 flex-col xl:border-r">
         <div className="flex flex-wrap items-center gap-1 px-4 py-3 text-sm">
           <MapPin className="mr-1 size-4 text-muted-foreground" aria-hidden />
           {[country, ...path].map((c, i) => (
@@ -237,7 +252,7 @@ export function GeoExplorer({
         </div>
         <div
           ref={elRef}
-          className="h-72 w-full sm:h-80 lg:h-auto lg:min-h-0 lg:flex-1"
+          className="h-72 w-full sm:h-80 xl:h-auto xl:min-h-0 xl:flex-1"
           role="img"
           aria-label={`Map of suppliers by ${childLabel.one.toLowerCase()}`}
         />
@@ -254,54 +269,74 @@ export function GeoExplorer({
         )}
       </div>
 
+      {/* Ranked areas — click to drill down, same as the map */}
+      <div className="min-h-0 overflow-y-auto border-t p-4 xl:border-t-0 xl:border-r">
+        <p className="mb-2 text-xs font-medium text-muted-foreground">Suppliers by {childLabel.one.toLowerCase()}</p>
+        <ul className="space-y-0.5">
+          {ranked.map((r) => {
+            const clickable = r.psgc !== undefined && depth < 3
+            return (
+              <li key={r.key}>
+                <button
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => r.psgc !== undefined && drillRef.current(r.psgc)}
+                  title={clickable ? `View ${r.name}` : undefined}
+                  className={cn(
+                    "grid w-full grid-cols-[minmax(0,9rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left text-sm",
+                    clickable && "hover:bg-muted/60"
+                  )}
+                >
+                  <span className={cn("truncate", r.muted && "text-muted-foreground")}>{r.name}</span>
+                  <span className="h-2 overflow-hidden rounded-full bg-muted" aria-hidden>
+                    <span
+                      className={cn("block h-full rounded-full", r.muted ? "bg-gray-300" : "bg-[#0088FE]")}
+                      style={{ width: `${(r.suppliers / rankMax) * 100}%` }}
+                    />
+                  </span>
+                  <span className="min-w-12 text-right font-medium tabular-nums">{formatCount(r.suppliers)}</span>
+                </button>
+              </li>
+            )
+          })}
+          {!ranked.length && !loading && <li className="px-2 text-sm text-muted-foreground">No data for this area.</li>}
+        </ul>
+      </div>
+
       {/* Selected area */}
-      <aside className="space-y-4 border-t p-4 lg:min-h-0">
+      <aside className="space-y-3 border-t p-4 xl:min-h-0 xl:border-t-0">
         <div>
           <p className="text-xs text-muted-foreground">
             {path.length ? CHILD_LABEL[(depth - 1) as GeoDepth].one : "Country"}
           </p>
           <p className="text-base font-semibold">{current.name}</p>
-          <dl className="mt-3 grid grid-cols-2 gap-3">
-            <div className="rounded-lg bg-blue-50 px-3 py-2">
-              <dt className="text-xs text-muted-foreground">Suppliers</dt>
-              <dd className="text-lg font-semibold tabular-nums">{formatCount(current.suppliers)}</dd>
-            </div>
-            <div className="rounded-lg bg-emerald-50 px-3 py-2">
-              <dt className="text-xs text-muted-foreground">Active</dt>
-              <dd className="text-lg font-semibold tabular-nums">{pctFmt(current.activeRate)}</dd>
-            </div>
-          </dl>
-          <p className="mt-2 text-xs text-muted-foreground">
-            Top category: <span className="text-foreground">{current.topCategory}</span>
-          </p>
         </div>
-
-        <div>
-          <p className="mb-1 text-sm font-semibold">Industry Sectors</p>
-          <BarList items={sectors} color="#00C49F" label="Suppliers" />
-        </div>
-      {/* 
-        <div>
-          <p className="mb-1 text-sm font-semibold">Top {childLabel.many}</p>
-          <ul className="space-y-0.5">
-            {nodes.slice(0, 6).map((n) => (
-              <li key={n.psgc}>
-                <button
-                  type="button"
-                  disabled={depth >= 3}
-                  onClick={() => drillRef.current(n.psgc)}
-                  className={cn(
-                    "flex w-full items-center justify-between gap-3 rounded-md px-2 py-1 text-left text-sm",
-                    depth < 3 && "hover:bg-muted/60"
-                  )}
-                >
-                  <span className="truncate">{n.name}</span>
-                  <span className="tabular-nums">{formatCount(n.suppliers)}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
-        </div> */}
+        <dl className="grid grid-cols-2 gap-3">
+          <div className="rounded-lg bg-blue-50 px-3 py-2">
+            <dt className="text-xs text-muted-foreground">Suppliers</dt>
+            <dd className="text-lg font-semibold text-blue-700 tabular-nums">{formatCount(current.suppliers)}</dd>
+          </div>
+          <div className="rounded-lg bg-emerald-50 px-3 py-2">
+            <dt className="text-xs text-muted-foreground">Active</dt>
+            <dd className="text-lg font-semibold text-emerald-700 tabular-nums">{pctFmt(current.activeRate)}</dd>
+          </div>
+        </dl>
+        <dl className="space-y-2 text-sm">
+          <div>
+            <dt className="text-xs text-muted-foreground">Top category</dt>
+            <dd className="font-medium">{current.topCategory}</dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Top industry sector</dt>
+            <dd className="font-medium">{topSector}</dd>
+          </div>
+        </dl>
+        <p className="text-xs text-muted-foreground">
+          {depth < 3
+            ? `Click the map or a row to see ${CHILD_LABEL[(depth + 1) as GeoDepth].many.toLowerCase()}.`
+            : "Lowest level reached."}{" "}
+          Foreign suppliers are grouped by country, not mapped.
+        </p>
       </aside>
     </div>
   )

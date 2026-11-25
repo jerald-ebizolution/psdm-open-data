@@ -1,52 +1,38 @@
 "use client"
 
-import { Download, ShieldCheck } from "lucide-react"
+import { Download } from "lucide-react"
 
 import { downloadCsv } from "@/components/ocds/csv"
-import { Button } from "@/components/ui/button"
 import { type GppSummary } from "@/lib/green-procurement-data"
 
 /**
- * Open datasets. Supplier names and IDs are never included, so the files can be
- * published without exposing individual suppliers.
+ * One open dataset (CSV) with green spend by item, avoided emissions and
+ * DENR-certified products. Supplier names and IDs are never included.
  */
-export function DatasetDownloads({ data, fiscalYear }: { data: Pick<GppSummary, "categories" | "energy" | "denrProducts">; fiscalYear: number }) {
-  const datasets = [
-    {
-      label: "Green spend by category",
-      file: `gpp-category-${fiscalYear}.csv`,
-      header: ["Category", "Item", "Green spend (PHP)", "Category spend (PHP)", "Compliance %"],
-      rows: () =>
-        data.categories.flatMap((c) =>
-          c.items.map((i) => [c.name, i.name, Math.round(i.greenSpend), Math.round(c.spend), Math.round(c.compliance * 1000) / 10])
-        ),
-    },
-    {
-      label: "Avoided emissions by item",
-      file: `gpp-emissions-${fiscalYear}.csv`,
-      header: ["Item", "Units", "Energy saved (MWh/yr)", "Avoided tCO2e", "Factor basis", "SDGs"],
-      rows: () =>
-        data.energy.map((e) => [e.name, e.units, e.mwhSaved === null ? "" : Math.round(e.mwhSaved), Math.round(e.tco2e), e.factorBasis, e.sdgs.join(" ")]),
-    },
-    {
-      label: "DENR-certified products",
-      file: `gpp-denr-products-${fiscalYear}.csv`,
-      header: ["Product", "Category", "Valid until"],
-      rows: () => data.denrProducts.map((p) => [p.product, p.category, p.validUntil]),
-    },
+export function DatasetButton({
+  data,
+  fiscalYear,
+}: {
+  data: Pick<GppSummary, "categories" | "energy" | "denrProducts">
+  fiscalYear: number
+}) {
+  const rows: (string | number)[][] = [
+    ...data.categories.flatMap((c) =>
+      c.items.map((i) => ["Green spend by item", c.name, i.name, Math.round(i.greenSpend), `${Math.round(c.compliance * 1000) / 10}% compliant`])
+    ),
+    ...data.energy.map((e) => ["Avoided emissions", e.category, e.name, Math.round(e.tco2e), e.factorBasis]),
+    ...data.denrProducts.map((p) => ["Certified product", p.category, p.product, Math.round(p.purchases), `${p.certification}; ${p.agencies} buying agencies`]),
   ]
-
   return (
-    <div className="space-y-2">
-      {datasets.map((d) => (
-        <Button key={d.file} variant="outline" className="w-full justify-start" onClick={() => downloadCsv(d.file, d.header, d.rows())}>
-          <Download /> {d.label}
-        </Button>
-      ))}
-      <p className="flex items-start gap-1.5 pt-1 text-xs text-muted-foreground">
-        <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-emerald-700" aria-hidden />
-        Datasets leave out supplier names and IDs to protect supplier privacy.
-      </p>
-    </div>
+    <button
+      type="button"
+      onClick={() =>
+        downloadCsv(`green-procurement-fy${fiscalYear}.csv`, ["Dataset", "Category", "Item", "Value (PHP or tCO2e)", "Notes"], rows)
+      }
+      className="inline-flex items-center gap-1.5 rounded-md border border-gray-200 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700 hover:bg-muted"
+      title="Supplier names and IDs are left out to protect supplier privacy"
+    >
+      <Download className="size-3.5" aria-hidden /> Dataset (CSV)
+    </button>
   )
 }
