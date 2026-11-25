@@ -61,7 +61,7 @@ export default async function EmarketplaceAnalytics({ searchParams }: { searchPa
               Catalogue, orders, fulfillment, savings and budget utilization across buyer agencies.
             </p>
           </div>
-          <div className="flex flex-wrap gap-2">
+          {/* <div className="flex flex-wrap gap-2">
             <span className="rounded-full border border-amber-200 bg-amber-50 px-2.5 py-0.5 text-xs font-medium text-amber-800">
               Sample data
             </span>
@@ -71,7 +71,7 @@ export default async function EmarketplaceAnalytics({ searchParams }: { searchPa
             <span className="rounded-md border border-gray-200 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
               FY {fy}
             </span>
-          </div>
+          </div> */}
         </div>
 
         <KpiGrid columns={5}>

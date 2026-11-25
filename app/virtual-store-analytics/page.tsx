@@ -31,7 +31,7 @@ export default async function VirtualStoreAnalytics() {
           <p className="text-sm text-muted-foreground">
             Common-use supplies: listings, availability, agency utilization, unmet demand and spending.
           </p>
-          <div className="flex flex-wrap gap-2">
+          {/* <div className="flex flex-wrap gap-2">
             <span className="inline-flex items-center gap-1.5 rounded-full border border-green-200 bg-green-50 px-2.5 py-0.5 text-xs font-medium text-green-800">
               <span className="size-1.5 rounded-full bg-green-600" aria-hidden /> Live · IAR and FACT
             </span>
@@ -44,7 +44,7 @@ export default async function VirtualStoreAnalytics() {
             <span className="rounded-md border border-gray-200 bg-white px-2.5 py-0.5 text-xs font-medium text-gray-700">
               FY {fy}
             </span>
-          </div>
+          </div> */}
         </div>
 
         <KpiGrid columns={5}>

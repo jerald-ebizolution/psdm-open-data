@@ -28,7 +28,7 @@ import {
 } from "@/lib/merchant-analytics-data"
 import { getRegions } from "@/lib/ocds-regions"
 import { BlacklistTable } from "./_components/blacklist-table"
-import { ExportButton } from "./_components/export-button"
+// import { ExportButton } from "./_components/export-button"
 import { GeoExplorer } from "./_components/geo-explorer"
 
 // No filters: the page always shows the present year, nationwide, local and foreign combined.
@@ -40,13 +40,14 @@ export default async function MerchantAnalytics() {
   const regions = await getRegions()
   const [overview, trends, geo, membership, blacklist, categories] = await Promise.all([
     getSupplierOverview(filter),
-    getRegistrationTrends(filter),
+    // The trend chart covers the last five years (2022–2026) plus the next-year forecast.
+    getRegistrationTrends({ ...filter, fromYear: LATEST_YEAR - 4 }),
     getGeographicDistribution(filter),
     getMembershipStatus(filter),
     getBlacklistReport(filter),
     getCategoryAnalysis(filter),
   ])
-
+  console.log(filter, "trendstrends")
   const regionNames = Object.fromEntries(regions.map((r) => [r.code, r.name]))
   // Local vs foreign for the present year (excludes the forecast row).
   const thisYear = trends.years.find((y) => !y.forecast && y.year.startsWith(String(year)))
@@ -54,18 +55,18 @@ export default async function MerchantAnalytics() {
   const foreign = thisYear?.foreign ?? 0
   const foreignTotal = geo.foreign.reduce((a, c) => a + c.suppliers, 0)
 
-  const exportRows: (string | number)[][] = [
-    ["Registered suppliers", overview.registered],
-    ["Active suppliers", overview.active],
-    ["Inactive suppliers", overview.inactive],
-    ["Platinum members", overview.platinum],
-    ["Red members", overview.red],
-    ["Currently blacklisted", blacklist.current],
-    ...trends.years.map((y) => [`New registrations ${y.year}`, y.local + y.foreign]),
-    ...geo.regions.map((r) => [`Suppliers in ${regionNames[r.code] ?? r.code}`, r.suppliers]),
-    ["Suppliers outside the Philippines", foreignTotal],
-    ...categories.categories.map((c) => [`Suppliers in UNSPSC ${c.code} ${c.title}`, c.suppliers]),
-  ]
+  // const exportRows: (string | number)[][] = [
+  //   ["Registered suppliers", overview.registered],
+  //   ["Active suppliers", overview.active],
+  //   ["Inactive suppliers", overview.inactive],
+  //   ["Platinum members", overview.platinum],
+  //   ["Red members", overview.red],
+  //   ["Currently blacklisted", blacklist.current],
+  //   ...trends.years.map((y) => [`New registrations ${y.year}`, y.local + y.foreign]),
+  //   ...geo.regions.map((r) => [`Suppliers in ${regionNames[r.code] ?? r.code}`, r.suppliers]),
+  //   ["Suppliers outside the Philippines", foreignTotal],
+  //   ...categories.categories.map((c) => [`Suppliers in UNSPSC ${c.code} ${c.title}`, c.suppliers]),
+  // ]
 
   return (
     <div className="flex flex-col gap-5">
@@ -78,7 +79,7 @@ export default async function MerchantAnalytics() {
               Registered suppliers, where they are, their membership and categories, and who is blacklisted.
             </p>
           </div>
-          <div className="flex flex-wrap items-center gap-2">
+          {/* <div className="flex flex-wrap items-center gap-2">
             <span className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-medium text-amber-800">
               Sample data
             </span>
@@ -86,7 +87,7 @@ export default async function MerchantAnalytics() {
               FY {year} · year-to-date
             </span>
             <ExportButton filename={`merchant-analytics-${year}.csv`} header={["Measure", "Value"]} rows={exportRows} />
-          </div>
+          </div> */}
         </div>
 
         <KpiGrid columns={5}>
@@ -124,7 +125,7 @@ export default async function MerchantAnalytics() {
           className="lg:col-span-3"
           icon={UserPlus}
           title="New Registrations by Year"
-          description={`${year} year-to-date, local and foreign, with the ${year + 1} forecast`}
+          description={`${LATEST_YEAR - 4}–${year} (${year} year-to-date), local and foreign, with the ${year + 1} forecast`}
         >
           <ColumnChart
             data={trends.years}
