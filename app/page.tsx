@@ -4,7 +4,7 @@ import { redirect } from 'next/navigation';
 
 export default async function Home() {
   
-return redirect('/merchant-analytics');
+return redirect('/open-data');
   return (
     <div className="min-h-full bg-[#f4f5f7]">
       {/* <header className="border-b border-border/70 bg-white">

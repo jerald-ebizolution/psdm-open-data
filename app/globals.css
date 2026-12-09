@@ -1,5 +1,5 @@
-@import url('https://fonts.googleapis.com/css2?family=Lexend:wght@300..700&display=swap');
-@import url('https://fonts.cdnfonts.com/css/poppins');
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@300..700&display=swap');
+/* @import url('https://fonts.googleapis.com/css2?family=Lexend:wght@300..700&display=swap'); */
 @import "tailwindcss";
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
@@ -9,8 +9,7 @@
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-poppins: 'Poppins', sans-serif;
-  --font-lexend: 'Lexend', ui-sans-serif, system-ui, sans-serif;
+  --font-sans: Inter, system-ui, sans-serif;
   --font-mono: var(--font-geist-mono);
   --font-heading: var(--font-sans);
   --color-sidebar-ring: var(--sidebar-ring);
@@ -77,13 +76,13 @@
   --chart-5: oklch(0.269 0 0);
   --chart-accent: oklch(0.52 0.19 255);
   --radius: 0.625rem;
-  --sidebar: oklch(0.985 0 0);
+  --sidebar: #FFFFFF;
   --sidebar-foreground: oklch(0.145 0 0);
   --sidebar-primary: oklch(0.205 0 0);
   --sidebar-primary-foreground: oklch(0.985 0 0);
   --sidebar-accent: oklch(0.97 0 0);
   --sidebar-accent-foreground: oklch(0.205 0 0);
-  --sidebar-border: oklch(0.922 0 0);
+  --sidebar-border: #E7EAF0;
   --sidebar-ring: oklch(0.708 0 0);
 }
 
@@ -129,6 +128,116 @@
     @apply bg-background text-foreground;
   }
   html {
-    @apply font-lexend;
+    @apply font-sans;
+  }
+}
+/*
+ * Chart motion (Open Data design): columns grow up from the baseline on first
+ * render, staggered with an inline animation-delay; value labels fade in after.
+ * Turned off when the user prefers reduced motion.
+ */
+@keyframes od-grow {
+  from {
+    transform: scaleY(0);
+  }
+  to {
+    transform: scaleY(1);
+  }
+}
+
+@keyframes od-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@utility od-grow {
+  transform-origin: bottom;
+  animation: od-grow 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+@utility od-fade-up {
+  animation: od-fade-up 350ms ease-out both;
+}
+
+/* Horizontal bars grow out from the axis. */
+@keyframes od-grow-x {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}
+
+@utility od-grow-x {
+  transform-origin: left;
+  animation: od-grow-x 700ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}
+
+/* Line and area charts are revealed left to right. */
+@keyframes od-reveal {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+@utility od-reveal {
+  animation: od-reveal 1000ms cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+
+/* Pie charts sweep round clockwise from 12 o'clock. */
+@property --od-sweep {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 360deg;
+}
+
+@keyframes od-sweep {
+  from {
+    --od-sweep: 0deg;
+  }
+  to {
+    --od-sweep: 360deg;
+  }
+}
+
+@utility od-sweep {
+  mask-image: conic-gradient(#000 var(--od-sweep), transparent 0);
+  animation: od-sweep 900ms cubic-bezier(0.33, 1, 0.68, 1) both;
+}
+
+/* Point markers pop in. */
+@keyframes od-pop {
+  from {
+    opacity: 0;
+    scale: 0.3;
+  }
+  to {
+    opacity: 1;
+    scale: 1;
+  }
+}
+
+@utility od-pop {
+  animation: od-pop 300ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .od-grow,
+  .od-grow-x,
+  .od-fade-up,
+  .od-reveal,
+  .od-sweep,
+  .od-pop {
+    animation: none;
   }
 }

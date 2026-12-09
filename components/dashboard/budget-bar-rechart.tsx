@@ -115,7 +115,7 @@ export function BudgetBarRechart({
 
   return (
     <div className="flex w-full flex-col gap-3">
-      <div className="flex flex-col gap-2 sm:mr-auto sm:max-w-[220px]">
+      <div className="flex flex-col gap-2 sm:mr-auto sm:max-w-55">
         <LabelComponent htmlFor={`${chartKey}-bar-orientation`}>Bar orientation</LabelComponent>
         <Select
           value={orientation}

@@ -3,22 +3,12 @@
 import { useEffect, useRef, useState, useTransition, type ReactNode } from "react"
 import { usePathname, useRouter, useSearchParams } from "next/navigation"
 import { type ColumnDef, type RowData } from "@tanstack/react-table"
-import { ArrowRight, ChevronLeft, ChevronRight, Download, Search } from "lucide-react"
+import { ArrowRight, ChevronDown, ChevronLeft, ChevronRight, Download, Search } from "lucide-react"
 
 import { downloadCsv } from "@/components/ocds/csv"
 import { DataTable } from "@/components/ocds/data-table/data-table"
 import { type DataTableFeatures } from "@/components/ocds/data-table/features"
 import { formatCount } from "@/components/ocds/format"
-import { Button } from "@/components/ui/button"
-import { Card } from "@/components/ui/card"
-import { Input } from "@/components/ui/input"
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select"
 import { cn } from "@/lib/utils"
 
 const ALL = "all"
@@ -32,6 +22,8 @@ export type ListIndicatorCardProps<TRow extends RowData> = {
   // Header
   code: string
   badges: CardBadge[]
+  /** Red-flag severity shown in the badge, e.g. "Critical red flag". */
+  severity?: "Critical" | "High"
   title: string
   description: string
 
@@ -41,7 +33,7 @@ export type ListIndicatorCardProps<TRow extends RowData> = {
   search?: { value: string; placeholder: string }
   mode?: { value: string | null; options: FilterOption[] }
   region?: { value: string | null; options: FilterOption[] }
-  /** Shown on the left of the filter row when there is no search box. */
+  /** Shown above the table when there is no search box. */
   summary?: ReactNode
 
   // Table
@@ -64,6 +56,9 @@ export type ListIndicatorCardProps<TRow extends RowData> = {
   notes: { title: string; body: ReactNode }[]
 }
 
+const outlineButton =
+  "inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#D7DCE3] bg-white px-3 text-sm font-semibold text-[#344054] hover:bg-[#F5F8FC] disabled:cursor-default disabled:text-[#98A2B3] disabled:hover:bg-white"
+
 export function ListIndicatorCard<TRow extends RowData>(props: ListIndicatorCardProps<TRow>) {
   const { setParams, isPending } = useUrlParams()
   const { rows, total, page, pageSize, viewAll } = props
@@ -76,36 +71,72 @@ export function ListIndicatorCard<TRow extends RowData>(props: ListIndicatorCard
     : `No ${props.noun} for the selected filters`
 
   return (
-    <Card className={cn("gap-0 overflow-hidden py-0 transition-opacity", isPending && "opacity-60")}>
-      {/* Header */}
-      <div className="flex flex-wrap items-start justify-between gap-4 px-5 pt-5 pb-4">
-        <div className="space-y-2">
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="rounded-md border bg-muted px-2 py-0.5 text-xs font-semibold">
+    <section
+      aria-label={`${props.code} ${props.title}`}
+      className={cn(
+        "overflow-hidden rounded-[10px] border border-[#D7DCE3] bg-white transition-opacity",
+        isPending && "opacity-60"
+      )}
+    >
+      {/* Header: code, badges, title, description; filters and export on the right */}
+      <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E7EAF0] p-5">
+        <div className="flex min-w-0 flex-[1_1_480px] flex-col gap-1.5">
+          <span className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex h-6 items-center rounded bg-[#1B355B] px-2 text-xs font-bold tracking-[0.04em] text-white">
               {props.code}
             </span>
             {props.badges.map((b) => (
-              <Badge key={b} kind={b} />
+              <Badge key={b} kind={b} severity={props.severity} />
             ))}
-          </div>
-          <h2 className="text-lg font-semibold">{props.title}</h2>
-          <p className="max-w-3xl text-sm text-muted-foreground">{props.description}</p>
+          </span>
+          <h2 className="m-0 text-[22px] leading-7.5 font-bold text-[#17233A]">{props.title}</h2>
+          <p className="m-0 max-w-205 text-sm leading-5.25 text-[#475467]">{props.description}</p>
         </div>
-        <Button
-          variant="outline"
-          disabled={!rows.length}
-          onClick={() =>
-            downloadCsv(props.csv.filename, props.csv.header, rows.map(props.csv.row))
-          }
-        >
-          <Download />
-          Export CSV
-        </Button>
+        <div className="flex flex-wrap items-center gap-2">
+          <NativeSelect
+            label="Fiscal year"
+            value={String(props.fiscalYear)}
+            options={props.fiscalYears.map((fy) => ({ code: String(fy), name: `FY ${fy}` }))}
+            disabled={isPending}
+            onChange={(v) => setParams({ fy: v })}
+          />
+          {props.mode && (
+            <NativeSelect
+              label="Mode"
+              allLabel="All modes"
+              className="min-w-37.5"
+              value={props.mode.value}
+              options={props.mode.options}
+              disabled={isPending}
+              onChange={(mode) => setParams({ mode })}
+            />
+          )}
+          {props.region && (
+            <NativeSelect
+              label="Region"
+              allLabel="All regions"
+              className="min-w-37.5"
+              value={props.region.value}
+              options={props.region.options}
+              disabled={isPending}
+              onChange={(region) => setParams({ region })}
+            />
+          )}
+          <button
+            type="button"
+            className={outlineButton}
+            disabled={!rows.length}
+            onClick={() => downloadCsv(props.csv.filename, props.csv.header, rows.map(props.csv.row))}
+          >
+            <Download className="size-4" aria-hidden />
+            Export CSV
+          </button>
+        </div>
       </div>
 
-      {/* Search / summary + filters */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-t px-5 py-4">
-        <div className="min-w-0 flex-1">
+      {/* Search or summary */}
+      {(props.search || props.summary) && (
+        <div className="flex flex-wrap items-center gap-4 border-b border-[#E7EAF0] px-5 py-3">
           {props.search ? (
             <SearchBox
               initialValue={props.search.value}
@@ -116,47 +147,7 @@ export function ListIndicatorCard<TRow extends RowData>(props: ListIndicatorCard
             props.summary
           )}
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <Select
-            value={String(props.fiscalYear)}
-            onValueChange={(v) => setParams({ fy: v })}
-            disabled={isPending}
-          >
-            <SelectTrigger className="w-32" aria-label="Fiscal year">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {props.fiscalYears.map((fy) => (
-                <SelectItem key={fy} value={String(fy)}>
-                  FY {fy}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          {props.mode && (
-            <OptionSelect
-              label="Mode of procurement"
-              allLabel="All modes"
-              className="w-52"
-              value={props.mode.value}
-              options={props.mode.options}
-              disabled={isPending}
-              onChange={(mode) => setParams({ mode })}
-            />
-          )}
-          {props.region && (
-            <OptionSelect
-              label="Region"
-              allLabel="All regions"
-              className="w-36"
-              value={props.region.value}
-              options={props.region.options}
-              disabled={isPending}
-              onChange={(region) => setParams({ region })}
-            />
-          )}
-        </div>
-      </div>
+      )}
 
       {/* Table — one server page at a time */}
       <DataTable
@@ -167,55 +158,59 @@ export function ListIndicatorCard<TRow extends RowData>(props: ListIndicatorCard
       />
 
       {/* Status + paging */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-t px-5 py-3">
-        <p className="text-sm text-muted-foreground">{status}</p>
+      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E7EAF0] px-5 py-3 text-[13px] text-[#667085]">
+        <p className="m-0">{status}</p>
         {viewAll ? (
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              variant="outline"
-              size="icon"
+            <button
+              type="button"
+              className={cn(outlineButton, "w-9 justify-center px-0")}
               aria-label="Previous page"
               disabled={page <= 1 || isPending}
               onClick={() => setParams({ page: String(page - 1) })}
             >
-              <ChevronLeft />
-            </Button>
-            <span className="text-sm tabular-nums text-muted-foreground">
+              <ChevronLeft className="size-4" />
+            </button>
+            <span className="tabular-nums">
               Page {formatCount(page)} of {formatCount(pageCount)}
             </span>
-            <Button
-              variant="outline"
-              size="icon"
+            <button
+              type="button"
+              className={cn(outlineButton, "w-9 justify-center px-0")}
               aria-label="Next page"
               disabled={page >= pageCount || isPending}
               onClick={() => setParams({ page: String(page + 1) })}
             >
-              <ChevronRight />
-            </Button>
-            <Button variant="outline" onClick={() => setParams({ view: null })}>
-              Show Fewer
-            </Button>
+              <ChevronRight className="size-4" />
+            </button>
+            <button type="button" className={outlineButton} onClick={() => setParams({ view: null })}>
+              Show fewer
+            </button>
           </div>
         ) : (
           total > pageSize && (
-            <Button variant="outline" onClick={() => setParams({ view: "all" })}>
+            <button
+              type="button"
+              onClick={() => setParams({ view: "all" })}
+              className="box-border inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md border border-[#1B355B] bg-white px-3.5 text-[13px] font-semibold text-[#1B355B] hover:bg-[#F4F7FB]"
+            >
               {props.viewAllLabel}
-              <ArrowRight />
-            </Button>
+              <ArrowRight className="size-3.5" strokeWidth={2.2} aria-hidden />
+            </button>
           )
         )}
       </div>
 
-      {/* Footer */}
-      <div className="grid gap-4 border-t bg-muted/40 px-5 py-4 text-xs md:grid-cols-2">
+      {/* Footer notes */}
+      <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,360px),1fr))] gap-x-8 gap-y-3 border-t border-[#E7EAF0] bg-[#F8F9FB] px-5 py-3.5">
         {props.notes.map((n) => (
-          <div key={n.title} className="space-y-1">
-            <p className="font-semibold">{n.title}</p>
-            <p className="text-muted-foreground">{n.body}</p>
+          <div key={n.title} className="flex flex-col gap-0.5">
+            <span className="text-xs font-semibold text-[#17233A]">{n.title}</span>
+            <span className="text-xs leading-4.5 text-[#475467]">{n.body}</span>
           </div>
         ))}
       </div>
-    </Card>
+    </section>
   )
 }
 
@@ -244,28 +239,27 @@ function useUrlParams() {
   return { setParams, isPending }
 }
 
-function Badge({ kind }: { kind: CardBadge }) {
+function Badge({ kind, severity }: { kind: CardBadge; severity?: "Critical" | "High" }) {
+  const pill = "inline-flex h-5.5 items-center rounded-full px-2 text-xs font-semibold whitespace-nowrap"
   if (kind === "indicator")
     return (
-      <span className="rounded-md bg-blue-50 px-2 py-0.5 text-xs font-medium text-blue-700 dark:bg-blue-950 dark:text-blue-300">
+      <span className={pill} style={{ background: "#EAF1FE", color: "#2257C9" }}>
         Indicator
       </span>
     )
-  if (kind === "red-flag")
+  if (kind === "red-flag") {
+    const [bg, fg] = severity === "High" ? ["#FDEEE6", "#A13F0B"] : ["#FBEAEE", "#9E0031"]
     return (
-      <span className="inline-flex items-center gap-1.5 rounded-md bg-red-50 px-2 py-0.5 text-xs font-medium text-red-700 dark:bg-red-950 dark:text-red-300">
-        <span className="size-1.5 rounded-full bg-current" aria-hidden />
-        Red flag
+      <span className={pill} style={{ background: bg, color: fg }}>
+        {severity ? `${severity} red flag` : "Red flag"}
       </span>
     )
-  return (
-    <span className="rounded-md bg-muted px-2 py-0.5 text-xs font-medium text-muted-foreground">
-      Possible irregularity
-    </span>
-  )
+  }
+  return <span className={cn(pill, "border border-[#F0D29A] bg-[#FFF6E5] text-[#6B4A00]")}>Possible irregularity</span>
 }
 
-function OptionSelect({
+/** Labelled native dropdown, as in the design. `allLabel` adds a "no filter" first option. */
+function NativeSelect({
   label,
   allLabel,
   value,
@@ -275,7 +269,7 @@ function OptionSelect({
   onChange,
 }: {
   label: string
-  allLabel: string
+  allLabel?: string
   value: string | null
   options: FilterOption[]
   disabled?: boolean
@@ -283,23 +277,28 @@ function OptionSelect({
   onChange: (code: string | null) => void
 }) {
   return (
-    <Select
-      value={value ?? ALL}
-      onValueChange={(v) => onChange(v === ALL ? null : v)}
-      disabled={disabled}
-    >
-      <SelectTrigger className={className} aria-label={label}>
-        <SelectValue />
-      </SelectTrigger>
-      <SelectContent>
-        <SelectItem value={ALL}>{allLabel}</SelectItem>
-        {options.map((o) => (
-          <SelectItem key={o.code} value={o.code}>
-            {o.name}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <label className="flex items-center gap-2 text-[13px] text-[#475467]">
+      {label}
+      <span className={cn("relative inline-flex", className)}>
+        <select
+          value={value ?? ALL}
+          disabled={disabled}
+          onChange={(e) => onChange(e.target.value === ALL ? null : e.target.value)}
+          className="h-9 w-full cursor-pointer appearance-none rounded-md border border-[#D7DCE3] bg-white pr-9 pl-3 text-sm text-[#17233A] disabled:opacity-60"
+        >
+          {allLabel !== undefined && <option value={ALL}>{allLabel}</option>}
+          {options.map((o) => (
+            <option key={o.code} value={o.code}>
+              {o.name}
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          className="pointer-events-none absolute top-1/2 right-2.5 size-4 -translate-y-1/2 text-[#475467]"
+          aria-hidden
+        />
+      </span>
+    </label>
   )
 }
 
@@ -317,17 +316,14 @@ function SearchBox({
   useEffect(() => () => clearTimeout(timer.current), [])
 
   return (
-    <div className="relative w-full max-w-xs">
-      <Search
-        className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
-        aria-hidden
-      />
-      <Input
+    <label className="box-border flex h-9 w-80 max-w-full items-center gap-2 rounded-md border border-[#D7DCE3] bg-white px-3 focus-within:border-[#1B355B]">
+      <Search className="size-4 flex-none text-[#667085]" aria-hidden />
+      <input
         type="search"
         value={value}
         placeholder={placeholder}
         aria-label={placeholder}
-        className="pl-9"
+        className="min-w-0 flex-auto border-0 bg-transparent text-sm outline-none"
         onChange={(e) => {
           const next = e.target.value
           setValue(next)
@@ -335,6 +331,6 @@ function SearchBox({
           timer.current = setTimeout(() => onSearch(next.trim()), SEARCH_DEBOUNCE_MS)
         }}
       />
-    </div>
+    </label>
   )
 }

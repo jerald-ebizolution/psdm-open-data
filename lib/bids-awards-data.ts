@@ -11,11 +11,11 @@
  * with the OCDS indicator pages. SAMPLE DATA — not official figures.
  */
 
-import { getTopSuppliers } from "@/app/ocds/indicators/uc025/_components/get-top-suppliers"
-import { getAwardeesByRegion } from "@/app/ocds/indicators/uc036/_components/get-awardees-by-region"
-import { getSupplierAwards } from "@/app/ocds/indicators/uc040/_components/get-supplier-awards"
-import { getSupplierProjects } from "@/app/ocds/indicators/uc043/_components/get-supplier-projects"
-import { getShortTitles } from "@/app/ocds/indicators/uc053/_components/get-short-titles"
+import { getTopSuppliers } from "@/app/(authenticated)/ocds/indicators/uc025/_components/get-top-suppliers"
+import { getAwardeesByRegion } from "@/app/(authenticated)/ocds/indicators/uc036/_components/get-awardees-by-region"
+import { getSupplierAwards } from "@/app/(authenticated)/ocds/indicators/uc040/_components/get-supplier-awards"
+import { getSupplierProjects } from "@/app/(authenticated)/ocds/indicators/uc043/_components/get-supplier-projects"
+import { getShortTitles } from "@/app/(authenticated)/ocds/indicators/uc053/_components/get-short-titles"
 import { between, MONTHS, monthsCovered, REGION_WEIGHTS, rng } from "@/lib/analytics-mock"
 import { MOCK_ENTITIES } from "@/lib/ocds-mock"
 import { getProcurementModes, type OcdsProcurementMode } from "@/lib/ocds-procurement-modes"
