@@ -33,6 +33,8 @@ export type MerchantFilter = {
   toYear: number
   region: string | null
   orgType: OrgType | null
+  /** UNSPSC segment code (see UNSPSC_SEGMENTS) */
+  category: string | null
 }
 
 export const FIRST_YEAR = 2016
@@ -46,7 +48,7 @@ export const ORG_TYPES: { code: OrgType; name: string }[] = [
 type Params = { [key: string]: string | string[] | undefined }
 const first = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v)
 
-/** Reads ?from=&to=&region=&orgType= into a valid filter (default: last 5 years, all). */
+/** Reads ?from=&to=&region=&orgType=&category= into a valid filter (default: last 5 years, all). */
 export function parseMerchantFilter(params: Params, regionCodes: string[]): MerchantFilter {
   const year = (v: string | undefined, fallback: number) => {
     const n = Number(v)
@@ -57,15 +59,17 @@ export function parseMerchantFilter(params: Params, regionCodes: string[]): Merc
   if (fromYear > toYear) [fromYear, toYear] = [toYear, fromYear]
   const region = first(params.region)
   const orgType = first(params.orgType)
+  const category = first(params.category)
   return {
     fromYear,
     toYear,
     region: region && regionCodes.includes(region) ? region : null,
     orgType: ORG_TYPES.some((o) => o.code === orgType) ? (orgType as OrgType) : null,
+    category: category && UNSPSC_SEGMENTS.some(([c]) => c === category) ? category : null,
   }
 }
 
-const filterKey = (f: MerchantFilter) => `${f.fromYear}-${f.toYear}-${f.region}-${f.orgType}`
+const filterKey = (f: MerchantFilter) => `${f.fromYear}-${f.toYear}-${f.region}-${f.orgType}-${f.category}`
 
 // ---------------------------------------------------------------------------
 // Reference data
@@ -99,7 +103,10 @@ const NEW_REGISTRATIONS: Record<number, number> = {
 const regionShare = (region: string | null) => (region ? REGION_SHARE[region] ?? 0 : 1)
 const orgShare = (orgType: OrgType | null) =>
   orgType === "foreign" ? FOREIGN_SHARE : orgType === "local" ? 1 - FOREIGN_SHARE : 1
-const scaleOf = (f: MerchantFilter) => regionShare(f.region) * orgShare(f.orgType)
+/** Share of suppliers registered in a UNSPSC segment (the largest segment holds ~31%). */
+const categoryShare = (category: string | null) =>
+  category ? 0.31 * (UNSPSC_SEGMENTS.find(([c]) => c === category)?.[2] ?? 0) : 1
+const scaleOf = (f: MerchantFilter) => regionShare(f.region) * orgShare(f.orgType) * categoryShare(f.category)
 
 export const UNSPSC_SEGMENTS: [string, string, number][] = [
   ["44", "Office Equipment, Accessories and Supplies", 1],
@@ -210,7 +217,7 @@ export type RegistrationTrends = {
 
 function newRegistrations(year: number, f: MerchantFilter) {
   const r = rng(`01b-${year}-${f.region}`)
-  const total = NEW_REGISTRATIONS[year] * regionShare(f.region) * between(r, 0.94, 1.06)
+  const total = NEW_REGISTRATIONS[year] * regionShare(f.region) * categoryShare(f.category) * between(r, 0.94, 1.06)
   const foreignRate = between(r, 0.012, 0.019)
   return {
     local: f.orgType === "foreign" ? 0 : Math.round(total * (1 - foreignRate)),
@@ -296,7 +303,7 @@ const FOREIGN_COUNTRIES = ["China", "Japan", "South Korea", "United States", "Si
 
 export async function getGeographicDistribution(f: MerchantFilter): Promise<GeographicDistribution> {
   const r = rng(`01c-${filterKey(f)}`)
-  const total = REGISTERED_TOTAL[f.toYear] * orgShare(f.orgType)
+  const total = REGISTERED_TOTAL[f.toYear] * orgShare(f.orgType) * categoryShare(f.category)
   // All regions are returned (the map needs them); the Region slicer only sets
   // where the map starts.
   const regions = Object.entries(REGION_SHARE)
@@ -309,7 +316,7 @@ export async function getGeographicDistribution(f: MerchantFilter): Promise<Geog
     }))
     .sort((a, b) => b.suppliers - a.suppliers)
 
-  const foreignTotal = f.orgType === "local" ? 0 : Math.round(REGISTERED_TOTAL[f.toYear] * FOREIGN_SHARE * regionShare(f.region))
+  const foreignTotal = f.orgType === "local" ? 0 : Math.round(REGISTERED_TOTAL[f.toYear] * FOREIGN_SHARE * regionShare(f.region) * categoryShare(f.category))
   const fw = FOREIGN_COUNTRIES.map((_, i) => 1 / (i + 1.6))
   const fsum = fw.reduce((a, b) => a + b, 0)
   const foreign = FOREIGN_COUNTRIES.map((country, i) => {
@@ -514,7 +521,8 @@ export type CategoryAnalysis = {
 
 export async function getCategoryAnalysis(f: MerchantFilter): Promise<CategoryAnalysis> {
   const r = rng(`01f-${filterKey(f)}`)
-  const top = REGISTERED_TOTAL[f.toYear] * 0.31 * scaleOf(f)
+  // The category chart always shows every segment; the Category slicer only highlights one.
+  const top = REGISTERED_TOTAL[f.toYear] * 0.31 * scaleOf({ ...f, category: null })
   return {
     categories: UNSPSC_SEGMENTS.map(([code, title, w]) => ({
       code,

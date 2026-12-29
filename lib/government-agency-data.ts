@@ -37,7 +37,14 @@ export const AGENCY_TYPE_SHORT: Record<AgencyType, string> = {
 
 export type AgencyFilter = { fiscalYear: number; region: string | null; type: AgencyType | null }
 
-export type AgencyView = "all" | "centralized" | "decentralized" | "idle" | "no-app"
+export type AgencyView =
+  | "all"
+  | "centralized"
+  | "decentralized"
+  | "idle"
+  | "no-app"
+  | "app-submitted"
+  | "app-late"
 
 export const AGENCY_VIEWS: { code: AgencyView; name: string }[] = [
   { code: "all", name: "All agencies" },
@@ -45,6 +52,16 @@ export const AGENCY_VIEWS: { code: AgencyView; name: string }[] = [
   { code: "decentralized", name: "Decentralized" },
   { code: "idle", name: "APP but no procurement" },
   { code: "no-app", name: "No APP submitted" },
+  { code: "app-submitted", name: "APP submitted on time" },
+  { code: "app-late", name: "APP submitted late" },
+]
+
+/** APP-status tabs of the landing table (a subset of the views). */
+export const APP_STATUS_TABS: { view: AgencyView; label: string }[] = [
+  { view: "all", label: "All" },
+  { view: "app-submitted", label: "Submitted" },
+  { view: "app-late", label: "Late" },
+  { view: "no-app", label: "Not submitted" },
 ]
 
 type Params = { [key: string]: string | string[] | undefined }
@@ -172,6 +189,8 @@ export type AgencyRecord = BaseAgency & {
   actualOrders: number
   /** Procurement activities (notices + orders) in the fiscal year. */
   procurements: number
+  /** Contract and award postings on PhilGEPS (agencies that procured). */
+  postings: SubmissionStatus
 }
 
 const submission = (r: () => number, onTime: number, late: number): SubmissionStatus => {
@@ -204,6 +223,9 @@ function recordsFor(fy: number): AgencyRecord[] {
       actualOrders: idle ? 0 : plannedOrders * between(r, 0.45, 0.95) * (partial ? 0.85 : 1),
       procurements: idle ? 0 : app === "missing" ? Math.floor(r() * 6) : 3 + Math.floor(r() ** 2 * 140),
     }
+  }).map((a) => {
+    const r = rng(`03-post-${a.id}-${fy}`)
+    return { ...a, postings: a.procurements > 0 ? submission(r, 0.71, 0.11) : ("n/a" as const) }
   })
   recordsCache.set(fy, records)
   return records
@@ -223,7 +245,9 @@ const inView = (a: AgencyRecord, view: AgencyView) =>
   (view === "centralized" && a.centralized) ||
   (view === "decentralized" && !a.centralized) ||
   (view === "idle" && a.app !== "missing" && a.procurements === 0) ||
-  (view === "no-app" && a.app === "missing")
+  (view === "no-app" && a.app === "missing") ||
+  (view === "app-submitted" && a.app === "on-time") ||
+  (view === "app-late" && a.app === "late")
 
 // ---------------------------------------------------------------------------
 // 03-A summary
@@ -250,9 +274,11 @@ export type AgencySummary = {
     quarterly: { quarter: string; planned: number; actual: number | null }[]
   }
   registrationsByYear: { year: string; agencies: number }[]
-  byType: { code: AgencyType; label: string; value: number }[]
+  byType: { code: AgencyType; label: string; value: number; active: number }[]
   byRegion: { code: string; agencies: number }[]
   compliance: { report: string; rate: number | null }[]
+  /** Share of active agencies that filed each report on time and late. */
+  reportCompliance: { report: string; onTime: number; late: number }[]
   viewCounts: Record<AgencyView, number>
 }
 
@@ -335,6 +361,7 @@ export async function getAgencySummary(f: AgencyFilter): Promise<AgencySummary> 
       code: t.code,
       label: t.name,
       value: list.filter((a) => a.type === t.code).length,
+      active: list.filter((a) => a.type === t.code && a.procurements > 0).length,
     })).sort((a, b) => b.value - a.value),
     byRegion: REGION_CODES.map((code) => ({
       code,
@@ -346,6 +373,19 @@ export async function getAgencySummary(f: AgencyFilter): Promise<AgencySummary> 
       { report: "PMR – 1st semester", rate: rate("pmr1") },
       { report: "PMR – 2nd semester", rate: rate("pmr2") },
     ],
+    reportCompliance: (() => {
+      const active = list.filter((a) => a.procurements > 0)
+      const share = (keys: ("app" | "appCse" | "pmr1" | "pmr2" | "postings")[], status: SubmissionStatus) => {
+        const due = active.flatMap((a) => keys.map((k) => a[k])).filter((v) => v !== "n/a" && v !== "not-due")
+        return due.length ? due.filter((v) => v === status).length / due.length : 0
+      }
+      return [
+        { report: "Annual Procurement Plan (APP)", keys: ["app"] as const },
+        { report: "APP for Common-Use Supplies (APP-CSE)", keys: ["appCse"] as const },
+        { report: "Procurement Monitoring Report (PMR)", keys: ["pmr1", "pmr2"] as const },
+        { report: "Contract and award postings", keys: ["postings"] as const },
+      ].map((x) => ({ report: x.report, onTime: share([...x.keys], "on-time"), late: share([...x.keys], "late") }))
+    })(),
     viewCounts: Object.fromEntries(
       AGENCY_VIEWS.map((v) => [v.code, list.filter((a) => inView(a, v.code)).length])
     ) as Record<AgencyView, number>,

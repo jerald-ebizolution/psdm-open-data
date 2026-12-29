@@ -136,7 +136,14 @@ export type DocumentUpload = {
 
 export type EmarketplaceSummary = {
   activeItems: number
+  /** Catalogue items added in the latest quarter. */
+  itemsAddedThisQuarter: number
   orders: number
+  ordersPriorYear: number
+  /** Orders past their delivery or payment due date. */
+  delayed: number
+  /** Agencies that procured anything this year (all buyers, not only centralized). */
+  activeAgencies: number
   transactionValue: number
   transactionValuePriorYear: number
   activeBuyers: number
@@ -157,7 +164,7 @@ export type EmarketplaceSummary = {
     covered: number
     itemCount: number
   }
-  monthly: { month: string; orders: number | null; value: number | null }[]
+  monthly: { month: string; orders: number | null; value: number | null; priorValue: number }[]
   items: CatalogueItemStats[]
   utilization: {
     byType: { code: AgencyType; label: string; planned: number; actual: number }[]
@@ -167,14 +174,7 @@ export type EmarketplaceSummary = {
   uploads: DocumentUpload[]
 }
 
-const DELAY_REASONS = [
-  "Supplier stock-out",
-  "Delivery logistics",
-  "Awaiting inspection and acceptance",
-  "Incomplete delivery documents",
-  "Payment processing",
-  "Order amended by agency",
-]
+const DELAY_REASONS = ["Supplier stock-out", "Delivery address issues", "IAR not yet signed", "Payment processing"]
 
 const UPLOADS: [string, string][] = [
   ["Price adjustment notice — bond paper and paper products", "Price notice"],
@@ -207,7 +207,9 @@ export async function getEmarketplaceSummary(f: EmpFilter): Promise<Emarketplace
   // Fulfillment: checkouts → delivered → paid
   const delivered = Math.round(orders * between(r, 0.84, 0.9) * (partial ? 0.97 : 1))
   const paid = Math.round(delivered * between(r, 0.83, 0.9) * (partial ? 0.95 : 1))
-  const delayed = orders - paid
+  const delayed = Math.round(orders * between(r, 0.038, 0.055))
+  const priorValue = prior.reduce((s, a) => s + a.actualOrders, 0) * share
+  const ordersPriorYear = Math.round(priorValue / (avgOrder * between(r, 0.98, 1.06)))
   const dw = DELAY_REASONS.map(() => r() ** 1.3)
   const dsum = dw.reduce((a, b) => a + b, 0)
 
@@ -242,8 +244,13 @@ export async function getEmarketplaceSummary(f: EmpFilter): Promise<Emarketplace
     }
   }).filter((t) => t.planned > 0)
 
-  const weights = [0.06, 0.07, 0.1, 0.09, 0.08, 0.09, 0.1, 0.09, 0.08, 0.09, 0.08, 0.07].slice(0, months)
+  const allWeights = [0.06, 0.07, 0.1, 0.09, 0.08, 0.09, 0.1, 0.09, 0.08, 0.09, 0.08, 0.07]
+  const weights = allWeights.slice(0, months)
   const wsum = weights.reduce((a, b) => a + b, 0)
+  const priorMonths = monthsCovered(f.fiscalYear - 1)
+  const pw = allWeights.slice(0, priorMonths)
+  const pwsum = pw.reduce((a, b) => a + b, 0)
+  const mr = rng(`05-monthly-${key(f)}`)
 
   const asOf = new Date(`${asOfDate(f.fiscalYear)}T00:00:00Z`).getTime()
   const ur = rng(`05-uploads-${f.fiscalYear}`)
@@ -251,7 +258,11 @@ export async function getEmarketplaceSummary(f: EmpFilter): Promise<Emarketplace
 
   return {
     activeItems: f.item ? 1 : (ACTIVE_CATALOGUE_ITEMS[f.fiscalYear] ?? 9000),
+    itemsAddedThisQuarter: f.item ? 0 : Math.round((ACTIVE_CATALOGUE_ITEMS[f.fiscalYear] ?? 9000) * between(rng(`05-q-${f.fiscalYear}`), 0.05, 0.08)),
     orders,
+    ordersPriorYear,
+    delayed,
+    activeAgencies: all.filter((a) => a.procurements > 0 && (!f.region || a.region === f.region)).length,
     transactionValue,
     transactionValuePriorYear: prior.reduce((s, a) => s + a.actualOrders, 0) * share,
     activeBuyers,
@@ -273,15 +284,17 @@ export async function getEmarketplaceSummary(f: EmpFilter): Promise<Emarketplace
       covered: withRef.length,
       itemCount: items.length,
     },
-    monthly: MONTHS.map((month, i) =>
-      i >= months
-        ? { month, orders: null, value: null }
+    monthly: MONTHS.map((month, i) => {
+      const priorMonth = i < priorMonths ? Math.round(((priorValue * pw[i]) / pwsum) * between(mr, 0.92, 1.08)) : 0
+      return i >= months
+        ? { month, orders: null, value: null, priorValue: priorMonth }
         : {
             month,
             orders: Math.round((orders * weights[i]) / wsum * between(r, 0.92, 1.08)),
-            value: Math.round((transactionValue * weights[i]) / wsum),
+            value: Math.round(((transactionValue * weights[i]) / wsum) * between(mr, 0.92, 1.08)),
+            priorValue: priorMonth,
           }
-    ),
+    }),
     items,
     utilization: {
       byType,

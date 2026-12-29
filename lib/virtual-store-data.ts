@@ -152,11 +152,11 @@ export async function getStoreSummary(f: StoreFilter): Promise<VirtualStoreSumma
     outOfStockOrders,
     unmet,
     availability: item
-      ? [{ label: "In stock", value: 1, color: "#1baf7a" }]
+      ? [{ label: "In stock", value: 1, color: "#2E7D5B" }]
       : [
-          { label: "In stock", value: Math.round(listings * inStock), color: "#1baf7a" },
-          { label: "Low stock", value: Math.round(listings * low), color: "#eda100" },
-          { label: "Out of stock", value: listings - Math.round(listings * inStock) - Math.round(listings * low), color: "#e34948" },
+          { label: "In stock", value: Math.round(listings * inStock), color: "#2E7D5B" },
+          { label: "Low stock", value: Math.round(listings * low), color: "#DE9E36" },
+          { label: "Out of stock", value: listings - Math.round(listings * inStock) - Math.round(listings * low), color: "#9E0031" },
         ],
   }
 }
@@ -192,7 +192,7 @@ export type SearchItem = {
   external: number | null
 }
 
-export type StoreUpdate = { id: string; at: string; source: "IAR" | "FACT"; text: string }
+export type StoreUpdate = { id: string; at: string; source: "IAR" | "FACT"; po: string; agency: string }
 
 export type PriceSearchData = { items: SearchItem[]; orders: PurchaseOrder[]; updates: StoreUpdate[] }
 
@@ -236,10 +236,8 @@ export async function getPriceSearchData(f: StoreFilter): Promise<PriceSearchDat
       id: `${po.number}-${po.status}`,
       at: new Date(asOf - i * between(r, 1.5, 7) * 3_600_000).toISOString(),
       source: po.status === "fact" ? ("FACT" as const) : ("IAR" as const),
-      text:
-        po.status === "fact"
-          ? `Payment posted for ${po.number} · ${po.agency}`
-          : `Inspection and acceptance report received for ${po.number} · ${po.agency}`,
+      po: po.number,
+      agency: po.agency,
     }))
 
   return {

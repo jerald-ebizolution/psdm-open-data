@@ -10,8 +10,8 @@ export function RefCell({ children, wrap = false }: { children: ReactNode; wrap?
   return (
     <span
       className={cn(
-        "font-semibold tabular-nums text-[#1e3a5f] dark:text-sky-300",
-        wrap && "inline-block max-w-32 whitespace-normal break-words leading-snug"
+        "font-semibold tabular-nums text-[#1B355B]",
+        wrap && "inline-block max-w-32 whitespace-normal wrap-break-word leading-snug"
       )}
     >
       {children}
@@ -37,11 +37,13 @@ export function DateCell({ value }: { value: string }) {
   return <span className="tabular-nums">{formatAwardDate(value)}</span>
 }
 
-/** Right-aligned red emphasis, e.g. "4 days", "+₱ 265,000.00". */
-export function AlertCell({ children }: { children: ReactNode }) {
+/** Crimson pill for the flagged gap, e.g. "4 days", "+₱ 265,000.00". Right-aligned unless `align="left"`. */
+export function AlertCell({ children, align = "right" }: { children: ReactNode; align?: "left" | "right" }) {
   return (
-    <div className="text-right font-semibold tabular-nums text-red-700 dark:text-red-400">
-      {children}
+    <div className={align === "right" ? "text-right" : undefined}>
+      <span className="inline-flex h-6.5 items-center rounded-full bg-[#FBEAEE] px-2.5 text-[13px] font-bold whitespace-nowrap text-[#9E0031] tabular-nums">
+        {children}
+      </span>
     </div>
   )
 }

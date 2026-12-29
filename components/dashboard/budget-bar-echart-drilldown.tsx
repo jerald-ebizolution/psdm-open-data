@@ -267,7 +267,7 @@ const BudgetBarEchartDrilldown = ({
         // className="w-full animate-in fade-in duration-500"
         style={{ height: chartHeight }}
       >
-      <div className="flex flex-col gap-2 sm:ml-auto sm:max-w-[220px]">
+      <div className="flex flex-col gap-2 sm:ml-auto sm:max-w-55">
         <Label htmlFor={`${chartKey}-bar-orientation`}>Bar orientation</Label>
         <Select
           value={orientation}

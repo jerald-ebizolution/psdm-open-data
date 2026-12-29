@@ -52,9 +52,9 @@ export function DataTable<TData extends RowData>({
   return (
     <>
       <Table>
-        <TableHeader className="bg-muted/50">
+        <TableHeader className="bg-[#F8F9FB]">
           {table.getHeaderGroups().map((headerGroup) => (
-            <TableRow key={headerGroup.id} className="hover:bg-transparent">
+            <TableRow key={headerGroup.id} className="border-[#E7EAF0] hover:bg-transparent">
               {headerGroup.headers.map((header) => (
                 <TableHead
                   key={header.id}
@@ -65,7 +65,7 @@ export function DataTable<TData extends RowData>({
                         ? "descending"
                         : undefined
                   }
-                  className="h-11 px-4 text-xs font-medium text-muted-foreground last:pr-5"
+                  className="h-11 px-3 text-xs font-semibold text-[#475467] first:pl-5 last:pr-5"
                 >
                   {header.isPlaceholder ? null : (
                     <table.FlexRender header={header} />
@@ -78,9 +78,9 @@ export function DataTable<TData extends RowData>({
         <TableBody>
           {table.getRowModel().rows.length ? (
             table.getRowModel().rows.map((row) => (
-              <TableRow key={row.id}>
+              <TableRow key={row.id} className="border-[#F0F2F5] hover:bg-[#F8F9FB]">
                 {row.getVisibleCells().map((cell) => (
-                  <TableCell key={cell.id} className="h-14 px-4 last:pr-5">
+                  <TableCell key={cell.id} className="h-14 px-3 py-3 text-[#17233A] first:pl-5 last:pr-5">
                     <table.FlexRender cell={cell} />
                   </TableCell>
                 ))}
@@ -90,7 +90,7 @@ export function DataTable<TData extends RowData>({
             <TableRow>
               <TableCell
                 colSpan={columns.length}
-                className="h-24 text-center text-muted-foreground"
+                className="h-24 text-center text-[#667085]"
               >
                 No results.
               </TableCell>

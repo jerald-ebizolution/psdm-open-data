@@ -44,7 +44,7 @@ export function RegionPerYearCard() {
         </div>
 
         <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:gap-6">
-          <div className="flex w-full flex-col gap-2 sm:max-w-[280px]">
+          <div className="flex w-full flex-col gap-2 sm:max-w-70">
             <Label htmlFor="region-filter">Filter by Region</Label>
             <Select value={region} onValueChange={setRegion}>
               <SelectTrigger id="region-filter" className="w-full">
